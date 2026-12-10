@@ -11,6 +11,7 @@ import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from appservice import AppserviceBridge, create_web_app
+from connectors.base import ConnectorStatus
 from connectors.subito import SubitoConnector
 from matrix_api import MatrixAppserviceClient
 from store import BridgeStore
@@ -491,6 +492,25 @@ def _management_command_event(body: str) -> dict[str, Any]:
     }
 
 
+INVITE_EVENT = {
+    "type": "m.room.member",
+    "room_id": "!mgmt:example.com",
+    "sender": "@alice:example.com",
+    "state_key": "@subitobot:example.com",
+    "content": {"membership": "invite"},
+}
+
+
+def command_event(body: str, event_id: str = "$command1") -> dict[str, Any]:
+    return {
+        "type": "m.room.message",
+        "event_id": event_id,
+        "room_id": "!mgmt:example.com",
+        "sender": "@alice:example.com",
+        "content": {"msgtype": "m.text", "body": body},
+    }
+
+
 def _texts_sent_to(matrix_transport: FakeMatrixTransport, room_id: str) -> list[str]:
     return [
         body.get("body", "")
@@ -517,6 +537,69 @@ def test_events_after_a_retryable_failure_wait_for_the_retry(bridge_env) -> None
     asyncio.run(_run())
 
 
+def sent_texts(matrix_transport: FakeMatrixTransport) -> list[str]:
+    return [
+        body["body"]
+        for _, path, _, body in matrix_transport.calls
+        if "/send/m.room.message/" in path
+    ]
+
+
+def redacted_event_ids(matrix_transport: FakeMatrixTransport) -> list[str]:
+    return [
+        path.split("/redact/")[1].split("/")[0]
+        for method, path, _, _ in matrix_transport.calls
+        if method == "PUT" and "/redact/" in path
+    ]
+
+
+def test_background_login_posts_progress_and_success(bridge_env) -> None:
+    async def _run() -> None:
+        bridge, store, matrix_transport, _, subito = bridge_env
+        await bridge.initialize()
+        await bridge.handle_transaction([INVITE_EVENT])
+        greetings = sent_texts(matrix_transport)
+        login_may_finish = asyncio.Event()
+        login_finished = asyncio.Event()
+
+        async def slow_login(raw_input: str) -> dict[str, Any]:
+            await subito.notify_login_progress("progress-x")
+            await login_may_finish.wait()
+            login_finished.set()
+            return {"token": "t"}
+
+        async def connected_status() -> ConnectorStatus:
+            return ConnectorStatus(connected=True, account_label="me@example.org")
+
+        async def no_updates():
+            return [], []
+
+        subito.runs_login_in_background = lambda raw_input: True  # type: ignore[method-assign]
+        subito.login_with_input = slow_login  # type: ignore[method-assign]
+        subito.status = connected_status  # type: ignore[method-assign]
+        subito.fetch_updates = no_updates  # type: ignore[method-assign]
+
+        await bridge.handle_transaction([command_event("login microsoft me@example.org")])
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+
+        assert not login_finished.is_set()
+        assert redacted_event_ids(matrix_transport) == ["$command1"]
+        assert sent_texts(matrix_transport) == [*greetings, "progress-x"]
+
+        login_may_finish.set()
+        await bridge.drain_background()
+
+        texts = sent_texts(matrix_transport)[len(greetings) :]
+        assert texts[:2] == ["progress-x", "Successfully logged in as `me@example.org`."]
+        assert store.get_session("subito") == {"token": "t"}
+        await subito.notify_login_progress("after-login")
+        assert "after-login" not in sent_texts(matrix_transport)
+        store.close()
+
+    asyncio.run(_run())
+
+
 def test_transaction_is_given_up_after_the_attempt_cap(bridge_env) -> None:
     async def _run() -> None:
         bridge, store, matrix_transport, _, _ = bridge_env
@@ -534,6 +617,22 @@ def test_transaction_is_given_up_after_the_attempt_cap(bridge_env) -> None:
         assert statuses == [500] * (MAX_TRANSACTION_ATTEMPTS - 1) + [200]
         assert store.is_transaction_processed("txn-capped")
         assert bridge._txn_states == {}
+        store.close()
+
+    asyncio.run(_run())
+
+
+def test_inline_login_path_unchanged(bridge_env) -> None:
+    async def _run() -> None:
+        bridge, store, matrix_transport, _, subito = bridge_env
+        await bridge.initialize()
+        await bridge.handle_transaction([INVITE_EVENT])
+
+        await bridge.handle_transaction([command_event(f"login {SUBITO_LOGIN}")])
+        await bridge.drain_background()
+
+        assert redacted_event_ids(matrix_transport) == ["$command1"]
+        assert any(text.startswith("Successfully logged in as") for text in sent_texts(matrix_transport))
         store.close()
 
     asyncio.run(_run())
