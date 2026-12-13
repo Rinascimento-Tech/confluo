@@ -10,10 +10,11 @@ import httpx
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from appservice import AppserviceBridge, RetryableTransactionError, create_web_app
+from appservice import AppserviceBridge, create_web_app
 from connectors.subito import SubitoConnector
 from matrix_api import MatrixAppserviceClient
 from store import BridgeStore
+from transaction_retry import MAX_TRANSACTION_ATTEMPTS, RetryableTransactionError
 
 
 class FakeMatrixTransport(httpx.AsyncBaseTransport):
@@ -475,6 +476,64 @@ def test_http_transaction_returns_server_error_when_an_event_needs_retry(bridge_
             retried = await client.put(url, json=payload, headers=headers)
             assert retried.status == 200
         assert store.is_transaction_processed("txn-http")
+        store.close()
+
+    asyncio.run(_run())
+
+
+def _management_command_event(body: str) -> dict[str, Any]:
+    return {
+        "type": "m.room.message",
+        "event_id": f"$command-{body}",
+        "room_id": "!mgmt:example.com",
+        "sender": "@alice:example.com",
+        "content": {"msgtype": "m.text", "body": body},
+    }
+
+
+def _texts_sent_to(matrix_transport: FakeMatrixTransport, room_id: str) -> list[str]:
+    return [
+        body.get("body", "")
+        for method, path, _, body in matrix_transport.calls
+        if "/send/m.room.message/" in path and (room_id in path or room_id.replace("!", "%21") in path)
+    ]
+
+
+def test_events_after_a_retryable_failure_wait_for_the_retry(bridge_env) -> None:
+    async def _run() -> None:
+        bridge, store, matrix_transport, _, _ = bridge_env
+        events = [_bot_invite_event(), _management_command_event("help")]
+        matrix_transport.join_status = 503
+
+        with pytest.raises(RetryableTransactionError):
+            await bridge.handle_transaction(events, txn_id="txn-order")
+        assert not any("Comandi" in text for text in _texts_sent_to(matrix_transport, "!mgmt:example.com"))
+
+        matrix_transport.join_status = 200
+        await bridge.handle_transaction(events, txn_id="txn-order")
+        assert any("Comandi" in text for text in _texts_sent_to(matrix_transport, "!mgmt:example.com"))
+        store.close()
+
+    asyncio.run(_run())
+
+
+def test_transaction_is_given_up_after_the_attempt_cap(bridge_env) -> None:
+    async def _run() -> None:
+        bridge, store, matrix_transport, _, _ = bridge_env
+        matrix_transport.join_status = 503
+        app = create_web_app(bridge)
+        async with TestClient(TestServer(app)) as client:
+            url = "/_matrix/app/v1/transactions/txn-capped"
+            headers = {"Authorization": "Bearer hs-secret"}
+            payload = {"events": [_bot_invite_event()]}
+
+            statuses = [
+                (await client.put(url, json=payload, headers=headers)).status
+                for _ in range(MAX_TRANSACTION_ATTEMPTS)
+            ]
+        assert statuses == [500] * (MAX_TRANSACTION_ATTEMPTS - 1) + [200]
+        assert store.is_transaction_processed("txn-capped")
+        assert bridge._txn_states == {}
         store.close()
 
     asyncio.run(_run())

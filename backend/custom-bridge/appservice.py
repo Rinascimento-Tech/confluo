@@ -31,6 +31,7 @@ from connectors.vinted import VintedConnector
 from connectors.wallapop import WallapopConnector
 from matrix_api import MatrixAppserviceClient
 from store import BridgeStore
+from transaction_retry import RetryableTransactionError, TransactionState, is_retryable_error
 
 logging.basicConfig(
     level=(os.getenv("LOG_LEVEL") or "INFO").upper(),
@@ -55,17 +56,6 @@ def load_registration_tokens(registration_path: str | None) -> tuple[str, str]:
 
 def parse_allowed_users(raw: str) -> set[str]:
     return {item.strip().lower() for item in raw.split(",") if item.strip()}
-
-
-class RetryableTransactionError(Exception):
-    pass
-
-
-def is_retryable_error(exc: BaseException) -> bool:
-    if isinstance(exc, httpx.HTTPStatusError):
-        status = exc.response.status_code
-        return status == 429 or status >= 500
-    return isinstance(exc, (httpx.TransportError, RateLimitedError))
 
 
 class AppserviceBridge:
@@ -99,7 +89,7 @@ class AppserviceBridge:
         self._connector_locks: dict[str, asyncio.Lock] = {}
         self._background_tasks: set[asyncio.Task[Any]] = set()
         self._txn_inflight: dict[str, asyncio.Task[None]] = {}
-        self._txn_handled_events: dict[str, set[str]] = {}
+        self._txn_states: dict[str, TransactionState] = {}
         self._sync_failures: dict[str, int] = {}
         self._next_poll_at: dict[str, float] = {}
         self._session_alerted: set[str] = set()
@@ -180,7 +170,7 @@ class AppserviceBridge:
         rimandare i messaggi sui portali.
         """
         if txn_id is None:
-            await self._process_events(events)
+            await self._process_events(events, TransactionState())
             return
         if self.store.is_transaction_processed(txn_id):
             log.info("Ignoring already processed transaction %s", txn_id)
@@ -193,40 +183,37 @@ class AppserviceBridge:
         await asyncio.shield(task)
 
     async def _process_transaction(self, txn_id: str, events: list[dict[str, Any]]) -> None:
+        state = self._txn_states.setdefault(txn_id, TransactionState())
+        state.attempts += 1
         try:
-            handled_event_ids = self._txn_handled_events.setdefault(txn_id, set())
-            await self._process_events(events, handled_event_ids)
-            self.store.mark_transaction_processed(txn_id)
-            self._txn_handled_events.pop(txn_id, None)
+            await self._process_events(events, state)
+        except RetryableTransactionError:
+            if not state.is_exhausted:
+                raise
+            log.error("Giving up on transaction %s after %d attempts", txn_id, state.attempts)
         finally:
             self._txn_inflight.pop(txn_id, None)
+        self.store.mark_transaction_processed(txn_id)
+        self._txn_states.pop(txn_id, None)
 
-    async def _process_events(
-        self, events: list[dict[str, Any]], handled_event_ids: set[str] | None = None
-    ) -> None:
-        handled = set() if handled_event_ids is None else handled_event_ids
-        retryable_failures = 0
+    async def _process_events(self, events: list[dict[str, Any]], state: TransactionState) -> None:
         for event in events:
-            if not await self._handle_event_once(event, handled):
-                retryable_failures += 1
-        if retryable_failures:
-            raise RetryableTransactionError(
-                f"{retryable_failures} event(s) failed with a retryable error"
-            )
+            await self._handle_event_once(event, state)
 
-    async def _handle_event_once(self, event: dict[str, Any], handled: set[str]) -> bool:
+    async def _handle_event_once(self, event: dict[str, Any], state: TransactionState) -> None:
         event_id = str(event.get("event_id") or "")
-        if event_id and event_id in handled:
-            return True
+        if state.is_handled(event_id):
+            return
         try:
             await self._handle_event(event)
         except Exception as exc:
-            log.exception("Failed handling Matrix event %s", event_id)
             if is_retryable_error(exc):
-                return False
-        if event_id:
-            handled.add(event_id)
-        return True
+                log.warning("Retryable failure handling Matrix event %s: %s", event_id, exc)
+                raise RetryableTransactionError(
+                    f"Matrix event {event_id} failed with a retryable error"
+                ) from exc
+            log.exception("Failed handling Matrix event %s", event_id)
+        state.mark_handled(event_id)
 
     async def _handle_event(self, event: dict[str, Any]) -> None:
         etype = event.get("type")
