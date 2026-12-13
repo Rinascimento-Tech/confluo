@@ -57,6 +57,17 @@ def parse_allowed_users(raw: str) -> set[str]:
     return {item.strip().lower() for item in raw.split(",") if item.strip()}
 
 
+class RetryableTransactionError(Exception):
+    pass
+
+
+def is_retryable_error(exc: BaseException) -> bool:
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        return status == 429 or status >= 500
+    return isinstance(exc, (httpx.TransportError, RateLimitedError))
+
+
 class AppserviceBridge:
     """Coordinates Matrix Application Service events and portal connectors."""
 
@@ -88,6 +99,7 @@ class AppserviceBridge:
         self._connector_locks: dict[str, asyncio.Lock] = {}
         self._background_tasks: set[asyncio.Task[Any]] = set()
         self._txn_inflight: dict[str, asyncio.Task[None]] = {}
+        self._txn_handled_events: dict[str, set[str]] = {}
         self._sync_failures: dict[str, int] = {}
         self._next_poll_at: dict[str, float] = {}
         self._session_alerted: set[str] = set()
@@ -182,17 +194,39 @@ class AppserviceBridge:
 
     async def _process_transaction(self, txn_id: str, events: list[dict[str, Any]]) -> None:
         try:
-            await self._process_events(events)
+            handled_event_ids = self._txn_handled_events.setdefault(txn_id, set())
+            await self._process_events(events, handled_event_ids)
             self.store.mark_transaction_processed(txn_id)
+            self._txn_handled_events.pop(txn_id, None)
         finally:
             self._txn_inflight.pop(txn_id, None)
 
-    async def _process_events(self, events: list[dict[str, Any]]) -> None:
+    async def _process_events(
+        self, events: list[dict[str, Any]], handled_event_ids: set[str] | None = None
+    ) -> None:
+        handled = set() if handled_event_ids is None else handled_event_ids
+        retryable_failures = 0
         for event in events:
-            try:
-                await self._handle_event(event)
-            except Exception:
-                log.exception("Failed handling Matrix event %s", event.get("event_id"))
+            if not await self._handle_event_once(event, handled):
+                retryable_failures += 1
+        if retryable_failures:
+            raise RetryableTransactionError(
+                f"{retryable_failures} event(s) failed with a retryable error"
+            )
+
+    async def _handle_event_once(self, event: dict[str, Any], handled: set[str]) -> bool:
+        event_id = str(event.get("event_id") or "")
+        if event_id and event_id in handled:
+            return True
+        try:
+            await self._handle_event(event)
+        except Exception as exc:
+            log.exception("Failed handling Matrix event %s", event_id)
+            if is_retryable_error(exc):
+                return False
+        if event_id:
+            handled.add(event_id)
+        return True
 
     async def _handle_event(self, event: dict[str, Any]) -> None:
         etype = event.get("type")
@@ -804,7 +838,10 @@ def create_web_app(bridge: AppserviceBridge) -> web.Application:
         except ValueError:
             return web.json_response({"errcode": "M_NOT_JSON"}, status=400)
         events = payload.get("events") or []
-        await bridge.handle_transaction(events, txn_id=request.match_info["txn_id"])
+        try:
+            await bridge.handle_transaction(events, txn_id=request.match_info["txn_id"])
+        except RetryableTransactionError as exc:
+            return web.json_response({"errcode": "M_UNKNOWN", "error": str(exc)}, status=500)
         return web.json_response({})
 
     async def handle_user_query(request: web.Request) -> web.Response:
