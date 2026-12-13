@@ -464,6 +464,7 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
     fun logout() {
         viewModelScope.launch {
             closeRoom()
+            closeBridgeWizard()
             PushSyncWorker.cancel(app)
             PushRegistrar.unregister(app)
             _showOnboarding.value = false

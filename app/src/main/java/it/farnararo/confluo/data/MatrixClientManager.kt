@@ -463,7 +463,7 @@ class MatrixClientManager(
                 releaseSession()
                 // Un nuovo login crea una nuova sessione/device: rimuovi eventuali residui
                 // dello store SQLite precedente che farebbero fallire builtClient.login().
-                clearLocalMatrixStores()
+                discardPreviousSession()
                 val builtClient = buildClient(server)
                 try {
                     builtClient.login(
@@ -542,7 +542,7 @@ class MatrixClientManager(
                 val refreshToken = json.optString("refresh_token").takeIf { it.isNotBlank() }
 
                 releaseSession()
-                clearLocalMatrixStores()
+                discardPreviousSession()
                 val builtClient = buildClient(server, discover = false)
                 try {
                     val session = Session(
@@ -736,6 +736,11 @@ class MatrixClientManager(
             _recoveryState.value = "UNKNOWN"
             _verificationState.value = "UNKNOWN"
         }
+    }
+
+    private suspend fun discardPreviousSession() {
+        sessionStore.clearCredentials()
+        clearLocalMatrixStores()
     }
 
     private fun clearLocalMatrixStores() {
@@ -2501,10 +2506,11 @@ class MatrixClientManager(
         onMessagesUpdated: (List<ChatMessage>) -> Unit,
     ): TimelineSession? = withContext(Dispatchers.IO) {
         val room = getRoom(roomId) ?: return@withContext null
+        val sessionRoom = runCatching { roomListService?.room(roomId) }.getOrNull()
+            ?: return@withContext null
         val resolvedNetwork = network ?: _rooms.value.firstOrNull { it.id == roomId }?.network
-        val timeline = room.timeline()
         val items = mutableListOf<TimelineItem>()
-        val handle = timeline.addListener(object : TimelineListener {
+        val session = openTimelineSession(sessionRoom, object : TimelineListener {
             override fun onUpdate(diff: List<TimelineDiff>) {
                 synchronized(items) {
                     applyTimelineDiff(items, diff)
@@ -2538,7 +2544,7 @@ class MatrixClientManager(
                 scheduleRoomRefresh()
             }
         }
-        TimelineSession(room = room, timeline = timeline, handle = handle)
+        session
     }
 
     private fun applyTimelineDiff(items: MutableList<TimelineItem>, diffs: List<TimelineDiff>) {
@@ -2864,17 +2870,6 @@ class MatrixClientManager(
             )
             timeline.sendAttachment(params, AttachmentKind.Audio(audioInfo = audioInfo))
         }
-    }
-}
-
-class TimelineSession(
-    val room: Room,
-    val timeline: Timeline,
-    private val handle: TaskHandle,
-) {
-    fun close() {
-        handle.cancel()
-        timeline.close()
     }
 }
 
