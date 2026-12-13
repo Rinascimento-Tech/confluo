@@ -101,6 +101,40 @@ class BackgroundSyncTrackerTest {
     }
 
     @Test
+    fun workerEndingWithinGraceDelayLeavesPauseToGraceTimer() = runTest {
+        val tracker = tracker()
+        val workerDone = CompletableDeferred<Unit>()
+        tracker.onActivityStarted()
+        val worker = launch { tracker.holdSync { workerDone.await() } }
+        runCurrent()
+        tracker.onActivityStopped()
+        advanceTimeBy(GRACE_MS / 2)
+
+        workerDone.complete(Unit)
+        worker.join()
+        assertEquals(0, pauses)
+
+        advanceTimeBy(GRACE_MS)
+        assertEquals(1, pauses)
+    }
+
+    @Test
+    fun activityReturningWithinGraceDelayAfterWorkerEndsKeepsSyncRunning() = runTest {
+        val tracker = tracker()
+        val workerDone = CompletableDeferred<Unit>()
+        tracker.onActivityStarted()
+        val worker = launch { tracker.holdSync { workerDone.await() } }
+        runCurrent()
+        tracker.onActivityStopped()
+        workerDone.complete(Unit)
+        worker.join()
+
+        tracker.onActivityStarted()
+        advanceTimeBy(GRACE_MS * 2)
+        assertEquals(0, pauses)
+    }
+
+    @Test
     fun workerFinishingWhileAppIsVisibleDoesNotPauseSync() = runTest {
         val tracker = tracker()
         tracker.onActivityStarted()

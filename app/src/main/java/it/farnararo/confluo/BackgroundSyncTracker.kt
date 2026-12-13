@@ -23,6 +23,9 @@ internal class BackgroundSyncTracker(
     private val isIdle: Boolean
         @Synchronized get() = startedActivities == 0 && runningWorkers == 0
 
+    private val isIdleWithoutPendingPause: Boolean
+        @Synchronized get() = isIdle && pendingPause?.isActive != true
+
     @Synchronized
     fun onActivityStarted() {
         if (startedActivities++ > 0) return
@@ -46,10 +49,9 @@ internal class BackgroundSyncTracker(
         try {
             return block()
         } finally {
-            // Senza app in primo piano, non lasciare la sync accesa.
             withContext(NonCancellable) {
                 onWorkerFinished()
-                pauseSyncIf { isIdle }
+                pauseSyncIf { isIdleWithoutPendingPause }
             }
         }
     }
