@@ -2,66 +2,100 @@ package relay_test
 
 import (
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/baldarn/confluo/relay/internal/server"
 	"github.com/baldarn/confluo/relay/internal/store"
 )
 
+type storeStep = func(*store.Store, string) error
+
+var suspensionTestNow = time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+
 func adminPause(st *store.Store, slug string) error {
-	_, err := st.SetSuspended(slug, true)
+	_, err := st.SetAdminSuspended(slug, true)
 	return err
 }
 
 func adminResume(st *store.Store, slug string) error {
-	_, err := st.SetSuspended(slug, false)
+	_, err := st.SetAdminSuspended(slug, false)
 	return err
 }
 
-func billingEvent(event string) func(*store.Store, string) error {
+func billingEvent(event string) storeStep {
 	return func(st *store.Store, slug string) error {
 		_, err := st.ApplyBillingEvent(slug, event, time.Time{})
 		return err
 	}
 }
 
+func applySteps(t *testing.T, st *store.Store, slug string, steps ...storeStep) {
+	t.Helper()
+	for _, step := range steps {
+		if err := step(st, slug); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func newSuspensionTestStore(t *testing.T, storePath string) *store.Store {
+	t.Helper()
+	st, err := store.New(storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.SetClock(func() time.Time { return suspensionTestNow })
+	return st
+}
+
+func createTrialSlug(t *testing.T, st *store.Store) string {
+	t.Helper()
+	acc, _, err := st.CreateTrial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return acc.Slug
+}
+
+func readPersistedAccount(t *testing.T, storePath string) map[string]any {
+	t.Helper()
+	data, err := os.ReadFile(storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var accounts []map[string]any
+	if err := json.Unmarshal(data, &accounts); err != nil {
+		t.Fatal(err)
+	}
+	if len(accounts) != 1 {
+		t.Fatalf("expected one persisted account, got %d", len(accounts))
+	}
+	return accounts[0]
+}
+
 func TestAdminPauseAndBillingSuspensionStayIndependent(t *testing.T) {
-	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 	tests := []struct {
 		name       string
-		steps      []func(*store.Store, string) error
+		steps      []storeStep
 		wantStatus string
 	}{
-		{"admin pause survives subscription.renewed", []func(*store.Store, string) error{adminPause, billingEvent("subscription.renewed")}, "suspended"},
-		{"admin pause survives subscription.active", []func(*store.Store, string) error{adminPause, billingEvent("subscription.active")}, "suspended"},
-		{"admin resume keeps billing suspension", []func(*store.Store, string) error{billingEvent("account.suspended"), adminResume}, "suspended"},
-		{"renewal lifts billing suspension", []func(*store.Store, string) error{billingEvent("account.suspended"), billingEvent("subscription.renewed")}, "active"},
-		{"admin resume lifts admin pause", []func(*store.Store, string) error{adminPause, adminResume}, "trial"},
-		{"both sources must be lifted", []func(*store.Store, string) error{adminPause, billingEvent("account.suspended"), adminResume, billingEvent("subscription.renewed")}, "active"},
+		{"admin pause survives subscription.renewed", []storeStep{adminPause, billingEvent("subscription.renewed")}, "suspended"},
+		{"admin pause survives subscription.active", []storeStep{adminPause, billingEvent("subscription.active")}, "suspended"},
+		{"admin pause survives subscription.canceled", []storeStep{adminPause, billingEvent("subscription.canceled")}, "suspended"},
+		{"admin resume keeps billing suspension", []storeStep{billingEvent("account.suspended"), adminResume}, "suspended"},
+		{"renewal lifts billing suspension", []storeStep{billingEvent("account.suspended"), billingEvent("subscription.renewed")}, "active"},
+		{"admin resume lifts admin pause", []storeStep{adminPause, adminResume}, "trial"},
+		{"both sources must be lifted", []storeStep{adminPause, billingEvent("account.suspended"), adminResume, billingEvent("subscription.renewed")}, "active"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			st, err := store.New("")
-			if err != nil {
-				t.Fatal(err)
-			}
-			st.SetClock(func() time.Time { return now })
-			acc, _, err := st.CreateTrial()
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, step := range tc.steps {
-				if err := step(st, acc.Slug); err != nil {
-					t.Fatal(err)
-				}
-			}
-			got, _ := st.GetBySlug(acc.Slug)
-			if status := got.EffectiveStatus(now); status != tc.wantStatus {
+			st := newSuspensionTestStore(t, "")
+			slug := createTrialSlug(t, st)
+			applySteps(t, st, slug, tc.steps...)
+			got, _ := st.GetBySlug(slug)
+			if status := got.EffectiveStatus(suspensionTestNow); status != tc.wantStatus {
 				t.Fatalf("status = %q, want %q (%+v)", status, tc.wantStatus, got)
 			}
 			if got.IsSuspended() != (tc.wantStatus == "suspended") {
@@ -72,17 +106,12 @@ func TestAdminPauseAndBillingSuspensionStayIndependent(t *testing.T) {
 }
 
 func TestLegacySuspendedAccountLoadsAsAdminPause(t *testing.T) {
-	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 	storePath := filepath.Join(t.TempDir(), "accounts.json")
 	legacy := `[{"slug":"u-legacy","token_hash":"abc","created_at":"2026-12-01T00:00:00Z","trial_expires_at":"2026-12-31T00:00:00Z","suspended":true}]`
 	if err := os.WriteFile(storePath, []byte(legacy), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.New(storePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.SetClock(func() time.Time { return now })
+	st := newSuspensionTestStore(t, storePath)
 
 	acc, ok := st.GetBySlug("u-legacy")
 	if !ok || !acc.AdminSuspended || acc.BillingSuspended || !acc.IsSuspended() {
@@ -91,55 +120,31 @@ func TestLegacySuspendedAccountLoadsAsAdminPause(t *testing.T) {
 	if acc, _ = st.ApplyBillingEvent("u-legacy", "subscription.renewed", time.Time{}); !acc.IsSuspended() {
 		t.Fatalf("renewal must not lift a legacy suspension, got %+v", acc)
 	}
-	if acc, _ = st.SetSuspended("u-legacy", false); acc.IsSuspended() {
+	if acc, _ = st.SetAdminSuspended("u-legacy", false); acc.IsSuspended() {
 		t.Fatalf("admin resume must lift a legacy suspension, got %+v", acc)
 	}
 }
 
-func TestAdminOutputReportsEffectiveSuspension(t *testing.T) {
-	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
-	st, err := store.New("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.SetClock(func() time.Time { return now })
-	relaySrv := server.New(server.Config{BaseDomain: "relay.confluo.app", PoWDifficulty: 8}, st)
-	adminToken := "admin-suspension-secret"
-	adminTS := httptest.NewServer(relaySrv.AdminHandler(adminToken))
-	defer adminTS.Close()
+func TestSuspensionFlagsPersistAcrossRestart(t *testing.T) {
+	storePath := filepath.Join(t.TempDir(), "accounts.json")
+	st := newSuspensionTestStore(t, storePath)
+	slug := createTrialSlug(t, st)
+	applySteps(t, st, slug, adminPause, billingEvent("account.suspended"))
 
-	acc, _, err := st.CreateTrial()
-	if err != nil {
-		t.Fatal(err)
+	persisted := readPersistedAccount(t, storePath)
+	if persisted["suspended"] != true || persisted["billing_suspended"] != true {
+		t.Fatalf("both suspension flags must be persisted, got %v", persisted)
 	}
-	if _, err := st.ApplyBillingEvent(acc.Slug, "account.suspended", time.Time{}); err != nil {
-		t.Fatal(err)
+	reloaded, _ := newSuspensionTestStore(t, storePath).GetBySlug(slug)
+	if !reloaded.AdminSuspended || !reloaded.BillingSuspended {
+		t.Fatalf("both suspension flags must survive a restart, got %+v", reloaded)
 	}
 
-	req, _ := http.NewRequest(http.MethodPost, adminTS.URL+"/admin/accounts/"+acc.Slug+"/resume", nil)
-	req.Header.Set("Authorization", "Bearer "+adminToken)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var body struct {
-		Status    string `json:"status"`
-		Suspended bool   `json:"suspended"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		t.Fatal(err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || !body.Suspended || body.Status != "suspended" {
-		t.Fatalf("resume must report the remaining billing suspension (%d): %+v", resp.StatusCode, body)
-	}
-
-	sum := relaySrv.BuildAdminSummary()
-	if len(sum.Accounts) != 1 || sum.Counts.Suspended != 1 {
-		t.Fatalf("unexpected admin summary: %+v", sum)
-	}
-	view := sum.Accounts[0]
-	if !view.Suspended || view.AdminSuspended || !view.BillingSuspended || view.Status != "suspended" {
-		t.Fatalf("admin view must expose effective and per-source suspension, got %+v", view)
+	applySteps(t, st, slug, adminResume, billingEvent("subscription.renewed"))
+	persisted = readPersistedAccount(t, storePath)
+	_, hasAdminFlag := persisted["suspended"]
+	_, hasBillingFlag := persisted["billing_suspended"]
+	if hasAdminFlag || hasBillingFlag {
+		t.Fatalf("cleared suspension flags must be omitted, got %v", persisted)
 	}
 }

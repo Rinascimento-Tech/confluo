@@ -688,7 +688,7 @@ async function accountAction(slug, domain, action, btn) {
     if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
     const labels = {
       pause: 'Paused ' + domain + (data.disconnected ? ' (tunnel disconnected)' : ''),
-      resume: 'Resumed ' + domain,
+      resume: 'Resumed ' + domain + (data.suspended ? ' (billing hold still active)' : ''),
       deauth: 'Deauthenticated ' + domain + (data.disconnected ? ' (tunnel disconnected)' : ''),
       delete: 'Deleted ' + domain + (data.disconnected ? ' (tunnel disconnected)' : '')
     };

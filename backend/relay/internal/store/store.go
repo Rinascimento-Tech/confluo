@@ -15,13 +15,13 @@ import (
 )
 
 const (
-	DefaultTrialDays         = 30
-	DefaultMaxAccounts       = 5000
-	DefaultNeverConnectedTTL = 24 * time.Hour
-	DefaultExpiredAccountTTL = 30 * 24 * time.Hour
-	MonthlyPriceEUR          = 2.99
-	YearlyPriceEUR           = 29.00
-	DefaultCurrency          = "EUR"
+	DefaultTrialDays          = 30
+	DefaultMaxAccounts        = 5000
+	DefaultNeverConnectedTTL  = 24 * time.Hour
+	DefaultExpiredAccountTTL  = 30 * 24 * time.Hour
+	MonthlyPriceEUR           = 2.99
+	YearlyPriceEUR            = 29.00
+	DefaultCurrency           = "EUR"
 )
 
 var ErrStoreFull = errors.New("relay account capacity reached")
@@ -403,8 +403,8 @@ func (s *Store) Authenticate(token string) (Account, bool) {
 	return Account{}, false
 }
 
-// SetSuspended pauses or resumes an account and persists the change.
-func (s *Store) SetSuspended(slug string, suspended bool) (Account, error) {
+// SetAdminSuspended pauses or resumes an account and persists the change.
+func (s *Store) SetAdminSuspended(slug string, suspended bool) (Account, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	acc, ok := s.accounts[slug]

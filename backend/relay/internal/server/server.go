@@ -625,7 +625,7 @@ func (s *Server) DisconnectSlug(slug string) bool {
 }
 
 func (s *Server) PauseAccount(slug string) (store.Account, bool, error) {
-	acc, err := s.store.SetSuspended(slug, true)
+	acc, err := s.store.SetAdminSuspended(slug, true)
 	if err != nil {
 		return store.Account{}, false, err
 	}
@@ -635,7 +635,7 @@ func (s *Server) PauseAccount(slug string) (store.Account, bool, error) {
 }
 
 func (s *Server) ResumeAccount(slug string) (store.Account, error) {
-	acc, err := s.store.SetSuspended(slug, false)
+	acc, err := s.store.SetAdminSuspended(slug, false)
 	if err != nil {
 		return store.Account{}, err
 	}
