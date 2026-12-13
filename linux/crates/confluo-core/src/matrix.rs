@@ -40,6 +40,7 @@ pub struct SyncBatch {
     pub typing_users: HashMap<String, Vec<String>>,
     pub invited_room_ids: Vec<String>,
     pub left_room_ids: Vec<String>,
+    pub tagged_room_ids: HashSet<String>,
 }
 
 /// Normalize a user-supplied homeserver input into a clean `http://` or `https://` base URL.
@@ -1268,6 +1269,7 @@ pub fn parse_sync_response(data: &Value, self_user_id: &str) -> Result<SyncBatch
                         .and_then(|c| c.get("tags"))
                         .and_then(|t| t.as_object())
                     {
+                        batch.tagged_room_ids.insert(room_id.clone());
                         is_pinned = tags.contains_key("m.favourite");
                         is_low_priority = tags.contains_key("m.lowpriority");
                     }
@@ -1725,6 +1727,42 @@ mod tests {
         assert_eq!(msgs[0].reactions.len(), 1);
         assert_eq!(msgs[0].reactions[0].emoji, "❤️");
         assert!(msgs[0].reactions[0].reacted_by_me);
+    }
+
+    #[test]
+    fn reports_only_rooms_carrying_an_m_tag_event() {
+        let payload = json!({
+            "next_batch": "s2",
+            "rooms": {
+                "join": {
+                    "!archived:example.org": {
+                        "account_data": { "events": [
+                            { "type": "m.tag", "content": { "tags": { "m.lowpriority": {} } } }
+                        ] }
+                    },
+                    "!untagged:example.org": {
+                        "account_data": { "events": [
+                            { "type": "m.tag", "content": { "tags": {} } }
+                        ] }
+                    },
+                    "!quiet:example.org": {}
+                }
+            }
+        });
+
+        let batch = parse_sync_response(&payload, "@me:example.org").unwrap();
+
+        let expected: HashSet<String> = ["!archived:example.org", "!untagged:example.org"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        assert_eq!(batch.tagged_room_ids, expected);
+        let archived = batch
+            .rooms
+            .iter()
+            .find(|r| r.id == "!archived:example.org")
+            .unwrap();
+        assert!(archived.is_low_priority);
     }
 
     #[test]

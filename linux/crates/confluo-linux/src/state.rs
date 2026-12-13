@@ -621,8 +621,10 @@ impl AppData {
                     existing.unread_count = incoming.unread_count;
                 }
                 existing.is_encrypted = existing.is_encrypted || incoming.is_encrypted;
-                existing.is_pinned = incoming.is_pinned;
-                existing.is_low_priority = incoming.is_low_priority;
+                if batch.tagged_room_ids.contains(&room_id) {
+                    existing.is_pinned = incoming.is_pinned;
+                    existing.is_low_priority = incoming.is_low_priority;
+                }
                 if incoming.network != BridgeNetwork::Matrix {
                     existing.network = incoming.network;
                 }
@@ -909,6 +911,36 @@ mod tests {
         });
         assert_eq!(burst_notifs.len(), 1);
         assert_eq!(burst_notifs[0].0, "confluo-batch");
+    }
+
+    #[test]
+    fn delta_sync_without_room_tags_keeps_pinned_and_low_priority() {
+        let mut data = AppData::default();
+        let mut archived = sample_room("!archived", BridgeNetwork::Matrix, 0, 1_000);
+        archived.is_pinned = true;
+        archived.is_low_priority = true;
+        data.apply_sync_batch(SyncBatch {
+            rooms: vec![archived],
+            tagged_room_ids: HashSet::from(["!archived".to_string()]),
+            ..Default::default()
+        });
+
+        data.apply_sync_batch(SyncBatch {
+            rooms: vec![sample_room("!archived", BridgeNetwork::Matrix, 1, 2_000)],
+            ..Default::default()
+        });
+        let room = data.rooms.get("!archived").expect("room must exist");
+        assert!(room.is_pinned);
+        assert!(room.is_low_priority);
+
+        data.apply_sync_batch(SyncBatch {
+            rooms: vec![sample_room("!archived", BridgeNetwork::Matrix, 0, 3_000)],
+            tagged_room_ids: HashSet::from(["!archived".to_string()]),
+            ..Default::default()
+        });
+        let room = data.rooms.get("!archived").expect("room must exist");
+        assert!(!room.is_pinned);
+        assert!(!room.is_low_priority);
     }
 
     #[test]
