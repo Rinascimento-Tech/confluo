@@ -42,13 +42,31 @@ public sealed partial class ConfluoViewModel
         }
 
         var notice = BuildSessionEndedNotice(sessionError.IsSoftLogout);
-        await _credentialStore.ClearAsync(CancellationToken.None).ConfigureAwait(false);
+        var clearFailureMessage = await TryClearStoredCredentialsAsync().ConfigureAwait(false);
+        if (clearFailureMessage is not null)
+        {
+            notice = notice with { Message = $"{notice.Message} {clearFailureMessage}" };
+        }
+
         RunOnUi(() =>
         {
             ResetSessionState();
             ErrorMessage = notice.Message;
             EndedSessionNotice = notice;
         });
+    }
+
+    private async Task<string?> TryClearStoredCredentialsAsync()
+    {
+        try
+        {
+            await _credentialStore.ClearAsync(CancellationToken.None).ConfigureAwait(false);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return $"Impossibile rimuovere le credenziali salvate: {ex.Message}";
+        }
     }
 
     private SessionEndedNotice BuildSessionEndedNotice(bool isSoftLogout)

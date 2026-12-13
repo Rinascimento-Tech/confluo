@@ -1104,14 +1104,20 @@ impl MainWindow {
                         ctx.emit(UiEvent::SyncBatchReceived(batch));
                     }
                     Err(MatrixError::Unauthorized { soft_logout, .. }) => {
-                        if ctx.data.lock().unwrap().sync_generation != gen {
-                            break;
+                        {
+                            let mut data = ctx.data.lock().unwrap();
+                            if data.sync_generation != gen {
+                                break;
+                            }
+                            data.sync_generation += 1;
                         }
                         tracing::warn!(
                             "Sync rejected with 401, ending session (soft_logout={soft_logout})"
                         );
                         SecretStore::clear_session_and_recovery_key().await;
-                        ctx.emit(session_ended_event(&creds, soft_logout));
+                        if ctx.data.lock().unwrap().sync_generation == gen + 1 {
+                            ctx.emit(session_ended_event(&creds, soft_logout));
+                        }
                         break;
                     }
                     Err(err) => {
