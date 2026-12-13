@@ -124,6 +124,19 @@ struct ConfluoMacApp: App {
             )
             UNUserNotificationCenter.current().add(request)
         }
+        store.onIncomingMessagesCollapsed = { count in
+            let content = UNMutableNotificationContent()
+            content.title = NotificationPolicy.batchSummaryTitle
+            content.body = NotificationPolicy.batchSummaryBody(messageCount: count)
+            content.sound = .default
+            content.threadIdentifier = NotificationPolicy.batchNotificationIdentifier
+            let request = UNNotificationRequest(
+                identifier: NotificationPolicy.batchNotificationIdentifier,
+                content: content,
+                trigger: nil
+            )
+            UNUserNotificationCenter.current().add(request)
+        }
         store.onRoomRead = { roomId in
             UNUserNotificationCenter.current().getDeliveredNotifications { delivered in
                 let ids = delivered

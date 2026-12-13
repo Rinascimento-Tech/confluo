@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Confluo.Core.Matrix;
 using Confluo.Core.Models;
+using Confluo.Core.Notifications;
 using Confluo.Core.Security;
 using Confluo.Core.STT;
 
@@ -36,6 +37,8 @@ public sealed class ConfluoViewModel : ObservableObject, IDisposable
     private readonly HashSet<BridgeNetwork> _disconnectedNetworks = new();
     private readonly Dictionary<BridgeNetwork, HashSet<string>> _hiddenLeavingRoomIdsByNetwork = new();
     private readonly Dictionary<BridgeNetwork, CancellationTokenSource> _cleanupCtsByNetwork = new();
+    private readonly Func<DateTimeOffset> _clock;
+    private readonly BridgeSyncTracker _bridgeSyncTracker;
 
     private CancellationTokenSource? _syncCts;
     private Task? _syncTask;
@@ -68,10 +71,15 @@ public sealed class ConfluoViewModel : ObservableObject, IDisposable
     private string _recoveryKeyInput = string.Empty;
     private bool _isLoadingOlderMessages;
 
-    public ConfluoViewModel(IMatrixClient matrixClient, ICredentialStore credentialStore)
+    public ConfluoViewModel(
+        IMatrixClient matrixClient,
+        ICredentialStore credentialStore,
+        Func<DateTimeOffset>? clock = null)
     {
         _matrixClient = matrixClient;
         _credentialStore = credentialStore;
+        _clock = clock ?? (() => DateTimeOffset.UtcNow);
+        _bridgeSyncTracker = new BridgeSyncTracker(_clock);
     }
 
     /// <summary>
@@ -83,6 +91,12 @@ public sealed class ConfluoViewModel : ObservableObject, IDisposable
     /// Raised when a new incoming message arrives after initial sync (used for desktop notifications).
     /// </summary>
     public event Action<ChatRoomSummary, ChatMessage>? NewIncomingMessage;
+
+    /// <summary>
+    /// Raised instead of <see cref="NewIncomingMessage"/> when a single sync batch would notify more
+    /// than <see cref="NotificationPolicy.BatchCollapseThreshold"/> messages; carries the message count.
+    /// </summary>
+    public event Action<int>? IncomingMessagesCollapsed;
     public event Action<string>? RoomRead;
     public event Action<SourceWizardState?>? SourceWizardChanged;
 
@@ -508,6 +522,7 @@ public sealed class ConfluoViewModel : ObservableObject, IDisposable
         _disconnectedNetworks.Clear();
         _hiddenLeavingRoomIdsByNetwork.Clear();
         _optimisticReadTracker.ClearAll();
+        _bridgeSyncTracker.Clear();
         lock (_ownGhostLock)
         {
             _ownBridgeGhostIds = new HashSet<string>(StringComparer.Ordinal);
@@ -670,6 +685,11 @@ public sealed class ConfluoViewModel : ObservableObject, IDisposable
             }
         }
 
+        var newBridgeRoomsByNetwork = _hasCompletedInitialSync
+            ? NotificationPolicy.CountNewBridgeRooms(result.JoinedRooms.Select(u => u.Summary), _roomsById.ContainsKey)
+            : new Dictionary<BridgeNetwork, int>();
+        _bridgeSyncTracker.RecordNewRooms(newBridgeRoomsByNetwork, _disconnectedNetworks);
+
         foreach (var update in result.JoinedRooms)
         {
             var incoming = update.Summary;
@@ -678,6 +698,7 @@ public sealed class ConfluoViewModel : ObservableObject, IDisposable
                 continue;
             }
             var hasExisting = _roomsById.TryGetValue(incoming.Id, out var existing);
+            var isNewRoom = !hasExisting;
             var isBotRoom = incoming.IsBridgeBotRoom || (hasExisting && existing!.IsBridgeBotRoom);
             var effectiveNetwork = incoming.Network != BridgeNetwork.Matrix
                 ? incoming.Network
@@ -787,7 +808,9 @@ public sealed class ConfluoViewModel : ObservableObject, IDisposable
                         existingIds.Add(msg.EventId);
                     }
 
-                    if (_hasCompletedInitialSync && !msg.IsOwn && incoming.IsConversation && NotificationsEnabled)
+                    if (_hasCompletedInitialSync &&
+                        NotificationsEnabled &&
+                        ShouldNotifyIncoming(incoming, msg, isNewRoom, newBridgeRoomsByNetwork))
                     {
                         notificationsToRaise.Add((incoming, msg));
                     }
@@ -836,17 +859,38 @@ public sealed class ConfluoViewModel : ObservableObject, IDisposable
         {
             ownGhostsSnapshot = _ownBridgeGhostIds;
         }
-        foreach (var (room, msg) in notificationsToRaise)
+        var deliverableNotifications = notificationsToRaise
+            .Where(n => !ownGhostsSnapshot.Contains(n.Message.SenderId) &&
+                !BridgeNetworkDetector.IsOwnCustomBridgeGhost(n.Message.SenderId, n.Message.SenderName, domain))
+            .ToList();
+        if (NotificationPolicy.ShouldCollapse(deliverableNotifications.Count))
         {
-            if (ownGhostsSnapshot.Contains(msg.SenderId) ||
-                BridgeNetworkDetector.IsOwnCustomBridgeGhost(msg.SenderId, msg.SenderName, domain))
-            {
-                continue;
-            }
+            IncomingMessagesCollapsed?.Invoke(deliverableNotifications.Count);
+            return;
+        }
 
+        foreach (var (room, msg) in deliverableNotifications)
+        {
             NewIncomingMessage?.Invoke(room, msg);
         }
     }
+
+    private bool ShouldNotifyIncoming(
+        ChatRoomSummary room,
+        ChatMessage message,
+        bool isNewRoom,
+        IReadOnlyDictionary<BridgeNetwork, int> newBridgeRoomsByNetwork)
+    {
+        var isBridgeBurst = _bridgeSyncTracker.IsBurst(
+            room.Network,
+            CountNetworkChats,
+            isNewRoom,
+            newBridgeRoomsByNetwork.GetValueOrDefault(room.Network));
+        return NotificationPolicy.ShouldNotify(room, message, ActiveRoom?.Id, isBridgeBurst, _clock());
+    }
+
+    private int CountNetworkChats(BridgeNetwork network) =>
+        _roomsById.Values.Count(r => r.IsConversation && r.Network == network);
 
     private void RefreshOwnBridgeGhosts()
     {
@@ -1565,11 +1609,14 @@ public sealed class ConfluoViewModel : ObservableObject, IDisposable
 
     public async Task SendSourceBackgroundSyncAsync(CancellationToken cancellationToken = default)
     {
-        var roomId = _activeSourceWizard?.RoomId;
-        if (string.IsNullOrEmpty(roomId))
+        var wizard = _activeSourceWizard;
+        var roomId = wizard?.RoomId;
+        if (wizard is null || string.IsNullOrEmpty(roomId))
         {
             return;
         }
+
+        _bridgeSyncTracker.MarkSyncing(wizard.Network);
 
         try
         {
@@ -1799,6 +1846,7 @@ public sealed class ConfluoViewModel : ObservableObject, IDisposable
             case SourceWizardReplyKind.LoginSuccess:
                 _wizardIgnoredMsgIds.Add(latest.Id);
                 MarkNetworkReconnected(current.Network);
+                _bridgeSyncTracker.MarkSyncing(current.Network);
                 ActiveSourceWizard = current with
                 {
                     Step = SourceWizardStepKind.Success,
@@ -2066,6 +2114,7 @@ public sealed class ConfluoViewModel : ObservableObject, IDisposable
         RunOnUi(() =>
         {
             CancelBridgeCleanup(network);
+            _bridgeSyncTracker.Forget(network);
 
             var info = network.GetInfo();
             var toRemove = _roomsById.Values

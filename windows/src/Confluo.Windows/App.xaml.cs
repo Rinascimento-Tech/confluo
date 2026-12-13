@@ -28,6 +28,8 @@ public partial class App : Application
         _notificationService.Initialize();
         ViewModel.NewIncomingMessage += (room, msg) =>
             _notificationService.ShowMessageNotification(room, msg);
+        ViewModel.IncomingMessagesCollapsed += count =>
+            _notificationService.ShowBatchSummaryNotification(count);
         ViewModel.RoomRead += roomId =>
             _ = _notificationService.ClearRoomNotificationsAsync(roomId);
 
