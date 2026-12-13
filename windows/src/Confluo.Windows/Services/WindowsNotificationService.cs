@@ -75,6 +75,7 @@ public sealed class WindowsNotificationService : IDisposable
                 .AddText(NotificationPolicy.BatchSummaryTitle)
                 .AddText(NotificationPolicy.BatchSummaryBody(messageCount))
                 .BuildNotification();
+            notification.Tag = NotificationPolicy.BatchNotificationGroup;
             notification.Group = NotificationPolicy.BatchNotificationGroup;
 
             AppNotificationManager.Default.Show(notification);

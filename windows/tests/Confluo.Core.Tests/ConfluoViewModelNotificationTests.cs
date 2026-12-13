@@ -30,7 +30,8 @@ public sealed class ConfluoViewModelNotificationTests : IDisposable
         string id,
         BridgeNetwork network,
         long messageTimestampMs,
-        bool isLowPriority = false)
+        bool isLowPriority = false,
+        bool hasRoomTags = true)
     {
         var summary = new ChatRoomSummary(
             Id: id,
@@ -57,7 +58,7 @@ public sealed class ConfluoViewModelNotificationTests : IDisposable
             messageTimestampMs,
             "Ciao!",
             MessageKind.Text);
-        return new RoomSyncUpdate(summary, new[] { message }, null, Array.Empty<string>());
+        return new RoomSyncUpdate(summary, new[] { message }, null, Array.Empty<string>(), hasRoomTags);
     }
 
     private (List<string> Notified, List<int> Collapsed) Apply(params RoomSyncUpdate[] rooms)
@@ -126,5 +127,29 @@ public sealed class ConfluoViewModelNotificationTests : IDisposable
         Apply(RoomWithMessage("!seed", BridgeNetwork.Matrix, NowMs));
 
         Assert.Empty(Apply(RoomWithMessage("!archived", BridgeNetwork.Matrix, NowMs, isLowPriority: true)).Notified);
+    }
+
+    [Fact]
+    public void ApplySyncResult_KeepsLowPriorityWhenDeltaHasNoRoomTags()
+    {
+        Apply(RoomWithMessage("!archived", BridgeNetwork.Matrix, NowMs - 1000, isLowPriority: true));
+
+        var delta = Apply(RoomWithMessage("!archived", BridgeNetwork.Matrix, NowMs, hasRoomTags: false));
+
+        Assert.Empty(delta.Notified);
+        Assert.DoesNotContain(_viewModel.FilteredRooms, room => room.Id == "!archived");
+        _viewModel.SelectedTab = InboxTab.Archive;
+        Assert.Contains(_viewModel.FilteredRooms, room => room.Id == "!archived" && room.IsLowPriority);
+    }
+
+    [Fact]
+    public void ApplySyncResult_ClearsLowPriorityWhenRoomTagsArriveWithoutIt()
+    {
+        Apply(RoomWithMessage("!archived", BridgeNetwork.Matrix, NowMs - 1000, isLowPriority: true));
+
+        var delta = Apply(RoomWithMessage("!archived", BridgeNetwork.Matrix, NowMs, hasRoomTags: true));
+
+        Assert.Equal(new[] { "!archived" }, delta.Notified);
+        Assert.Contains(_viewModel.FilteredRooms, room => room.Id == "!archived" && !room.IsLowPriority);
     }
 }

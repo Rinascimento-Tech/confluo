@@ -752,6 +752,8 @@ public sealed class ConfluoViewModel : ObservableObject, IDisposable
                     MemberUserIds = mergedMembers,
                     JoinedMembersCount = Math.Max(incoming.JoinedMembersCount, existing.JoinedMembersCount),
                     IsMarkedUnread = incoming.IsMarkedUnread || _localMarkedUnread.Contains(incoming.Id),
+                    IsPinned = update.HasRoomTags ? incoming.IsPinned : existing.IsPinned,
+                    IsLowPriority = update.HasRoomTags ? incoming.IsLowPriority : existing.IsLowPriority,
                 };
             }
             else if (_localMarkedUnread.Contains(incoming.Id))

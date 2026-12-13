@@ -1,39 +1,37 @@
 import Foundation
 
-/// Tracks bridge networks that are backfilling chats (just linked, manually re-synced or
-/// creating many rooms at once) so their messages do not fire a notification storm.
-public final class BridgeSyncTracker {
-    public static let initialWait: TimeInterval = 90
-    public static let minActive: TimeInterval = 20
-    public static let quietAfterNewRoom: TimeInterval = 12
-    public static let maxWindow: TimeInterval = 180
-    public static let burstPairWindow: TimeInterval = 10
+final class BridgeSyncTracker {
+    static let initialWait: TimeInterval = 90
+    static let minActive: TimeInterval = 20
+    static let quietAfterNewRoom: TimeInterval = 12
+    static let maxWindow: TimeInterval = 180
+    static let burstPairWindow: TimeInterval = 10
 
     private let clock: () -> Date
     private var syncStartedAt: [BridgeNetwork: Date] = [:]
     private var lastNewRoomAt: [BridgeNetwork: Date] = [:]
 
-    public init(clock: @escaping () -> Date = Date.init) {
+    init(clock: @escaping () -> Date = Date.init) {
         self.clock = clock
     }
 
-    public func markSyncing(_ network: BridgeNetwork) {
+    func markSyncing(_ network: BridgeNetwork) {
         guard network != .matrix else { return }
         syncStartedAt[network] = clock()
         lastNewRoomAt.removeValue(forKey: network)
     }
 
-    public func forget(_ network: BridgeNetwork) {
+    func forget(_ network: BridgeNetwork) {
         syncStartedAt.removeValue(forKey: network)
         lastNewRoomAt.removeValue(forKey: network)
     }
 
-    public func clear() {
+    func clear() {
         syncStartedAt.removeAll()
         lastNewRoomAt.removeAll()
     }
 
-    public func recordNewRooms(
+    func recordNewRooms(
         _ newRoomsByNetwork: [BridgeNetwork: Int],
         disconnectedNetworks: Set<BridgeNetwork>
     ) {
@@ -52,7 +50,7 @@ public final class BridgeSyncTracker {
         }
     }
 
-    public func isSyncing(_ network: BridgeNetwork, networkChatCount: (BridgeNetwork) -> Int) -> Bool {
+    func isSyncing(_ network: BridgeNetwork, networkChatCount: (BridgeNetwork) -> Int) -> Bool {
         guard let started = syncStartedAt[network] else { return false }
         let now = clock()
         let elapsed = now.timeIntervalSince(started)
@@ -65,7 +63,7 @@ public final class BridgeSyncTracker {
         return elapsed < Self.minActive || (networkChatCount(network) == 0 && elapsed < Self.initialWait)
     }
 
-    public func isBurst(
+    func isBurst(
         _ network: BridgeNetwork,
         networkChatCount: (BridgeNetwork) -> Int,
         isNewRoom: Bool,
