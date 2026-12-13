@@ -11,6 +11,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from connectors.portal_domains import is_official_portal_host
+
 
 def sanitize_localpart_suffix(raw_id: str) -> str:
     """Normalize an external user ID into a safe Matrix localpart suffix."""
@@ -64,10 +66,9 @@ def validate_portal_base_url(raw: str, brand: str) -> str:
         value = f"https://{value}"
     parts = urlsplit(value)
     host = (parts.hostname or "").lower()
-    pattern = rf"(?:www\.)?{re.escape(brand)}\.[a-z]{{2,3}}(?:\.[a-z]{{2}})?"
     if (
         parts.scheme != "https"
-        or not re.fullmatch(pattern, host)
+        or not is_official_portal_host(host, brand)
         or parts.port not in (None, 443)
         or parts.username
         or parts.password

@@ -433,11 +433,40 @@ def test_vinted_base_url_allowlist_accepts_official_domains(raw, expected):
         "https://user@www.vinted.it",
         "https://www.vinted.it/redirect?to=x",
         "https://notvinted.it",
+        "https://vinted.abc.io",
+        "https://www.vinted.xyz",
+        "https://vinted.co.zz",
     ],
 )
 def test_vinted_base_url_allowlist_rejects_other_hosts(raw):
     with pytest.raises(ValueError):
         validate_portal_base_url(raw, "vinted")
+
+
+@pytest.mark.parametrize(
+    "raw,brand,expected",
+    [
+        ("https://www.ebay.com.au", "ebay", "https://www.ebay.com.au"),
+        ("ebay.de", "ebay", "https://ebay.de"),
+        ("https://www.airbnb.co.uk", "airbnb", "https://www.airbnb.co.uk"),
+        ("https://www.airbnb.com.br", "airbnb", "https://www.airbnb.com.br"),
+    ],
+)
+def test_portal_base_url_allowlist_accepts_listed_country_domains(raw, brand, expected):
+    assert validate_portal_base_url(raw, brand) == expected
+
+
+@pytest.mark.parametrize(
+    "raw,brand",
+    [
+        ("https://ebay.abc.io", "ebay"),
+        ("https://www.airbnb.evil.io", "airbnb"),
+        ("https://www.subito.it", "subito"),
+    ],
+)
+def test_portal_base_url_allowlist_rejects_unlisted_hosts(raw, brand):
+    with pytest.raises(ValueError):
+        validate_portal_base_url(raw, brand)
 
 
 def test_vinted_login_rejects_foreign_base_url():

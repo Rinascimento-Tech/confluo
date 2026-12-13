@@ -352,3 +352,22 @@ def test_vinted_auto_refreshes_expired_access_token_on_401(tmp_path):
         store.close()
 
     asyncio.run(_run())
+
+
+def test_vinted_failed_login_keeps_the_working_session(vinted_env):
+    async def _run():
+        _, store, _, vinted_transport, vinted = vinted_env
+        working_cookies = f"access_token_web={_make_jwt('777')}; _vinted_fr_session=sess1"
+        working_session = await vinted.login_with_input(working_cookies)
+
+        vinted_transport.block_antibot = True
+        with pytest.raises(ValueError, match="anti-bot"):
+            await vinted.login_with_input(
+                json.dumps({"cookies": "access_token_web=a.b.c", "base_url": "https://www.vinted.fr"})
+            )
+
+        assert vinted._current_session_dict() == working_session
+        assert vinted._client.cookies.get("_vinted_fr_session") == "sess1"
+        store.close()
+
+    asyncio.run(_run())

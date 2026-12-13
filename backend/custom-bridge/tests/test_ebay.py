@@ -7,6 +7,7 @@ import json
 from typing import Any
 
 import httpx
+import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from appservice import AppserviceBridge, create_web_app
@@ -580,3 +581,22 @@ def test_ebay_web_preserves_custom_user_agent_and_detects_antibot():
 
     asyncio.run(_run())
 
+
+
+def test_ebay_failed_login_keeps_the_working_session():
+    async def _run():
+        transport = FakeEbayWebTransport()
+        ebay = EbayConnector(http_client=httpx.AsyncClient(transport=transport))
+        working_session = await ebay.login_with_input(
+            json.dumps({"cookies": "s=valid_cookie; nonsession=abc", "base_url": "https://www.ebay.it"})
+        )
+
+        with pytest.raises(RuntimeError, match="non valida"):
+            await ebay.login_with_input("s=mistyped; nonsession=abc")
+
+        assert ebay._session_payload() == working_session
+        assert ebay._client.cookies.get("s") == "valid_cookie"
+        threads, _ = await ebay.fetch_updates()
+        assert len(threads) == 2
+
+    asyncio.run(_run())
