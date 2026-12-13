@@ -358,7 +358,7 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
                         PushRegistrar.syncPusher(app)
                 }
             }
-            sessionStore.loadScheduledMessages().forEach { item ->
+            sessionStore.loadScheduledMessages().filterNot { it.failed }.forEach { item ->
                 ScheduledMessageWorker.enqueue(app, item.id, item.scheduledAtMs)
             }
             sessionStore.loadReminders().forEach { item ->
@@ -1070,7 +1070,7 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             productivityStoreMutex.withLock {
                 val updated = sessionStore.loadScheduledMessages().map {
-                    if (it.id == id) it.copy(text = trimmed, scheduledAtMs = newScheduledAtMs) else it
+                    if (it.id == id) it.copy(text = trimmed, scheduledAtMs = newScheduledAtMs, failed = false) else it
                 }
                 sessionStore.saveScheduledMessages(updated)
             }

@@ -15,6 +15,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import it.farnararo.confluo.ConfluoApp
 import it.farnararo.confluo.MainActivity
+import it.farnararo.confluo.model.ScheduledMessage
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -231,6 +232,17 @@ object NotificationHelper {
             title = "Promemoria: $roomName",
             body = previewText.ifBlank { "Apri la chat per rispondere" },
             roomId = roomId,
+        )
+    }
+
+    fun showScheduledMessageFailedNotification(context: Context, item: ScheduledMessage) {
+        createChannel(context)
+        showMessageNotification(
+            context = context,
+            notificationId = 3000 + (item.id.hashCode() and 0x0FFF),
+            title = "Messaggio programmato non inviato: ${item.roomName}",
+            body = item.text,
+            roomId = item.roomId,
         )
     }
 }

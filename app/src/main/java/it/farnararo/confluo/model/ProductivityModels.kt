@@ -30,6 +30,7 @@ data class ScheduledMessage(
     val text: String,
     val replyToEventId: String? = null,
     val scheduledAtMs: Long,
+    val failed: Boolean = false,
 )
 
 @Serializable
