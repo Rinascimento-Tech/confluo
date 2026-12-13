@@ -861,11 +861,8 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
             }
             _editingMessage.value = null
             viewModelScope.launch {
-                val result = runCatching { manager.editMessage(editRoomId, editing.eventId, trimmed) }
-                if (result.isFailure) {
-                    reportChatError("Modifica non riuscita")
-                    onFailed(text)
-                }
+                manager.editMessage(editRoomId, editing.eventId, trimmed)
+                    .onFailure { reportChatError("Modifica non riuscita") }
             }
             return true
         }
@@ -1126,7 +1123,7 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
             ?: _activeOutgoingRoomId.value?.let { activeTimelineSessions[it] }
             ?: activeTimelineSessions.values.firstOrNull())?.timeline ?: return
         viewModelScope.launch {
-            manager.redactMessage(timeline, eventId)
+            manager.redactMessage(timeline, eventId).onFailure { reportChatError("Eliminazione non riuscita") }
         }
     }
 
@@ -1137,7 +1134,7 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
             ?: _activeOutgoingRoomId.value?.let { activeTimelineSessions[it] }
             ?: activeTimelineSessions.values.firstOrNull())?.timeline ?: return
         viewModelScope.launch {
-            manager.toggleReaction(timeline, eventId, emoji)
+            manager.toggleReaction(timeline, eventId, emoji).onFailure { reportChatError("Reazione non riuscita") }
         }
     }
 
