@@ -73,9 +73,9 @@ public sealed class SourceWizardTests
         Assert.Equal("+4179123", SourceWizardParser.ComposePhoneNumber("+39", "+41 79 123"));
     }
 
-    private static SourceWizardReplyAction ClassifyLogoutReply(string body) =>
+    private static SourceWizardReplyAction ClassifyLogoutReply(string body, BridgeNetwork network = BridgeNetwork.WhatsApp) =>
         SourceWizardParser.ClassifyBotMessage(
-            BridgeNetwork.WhatsApp,
+            network,
             new ChatMessage(
                 Id: "$lo1",
                 EventId: "$lo1",
@@ -107,6 +107,18 @@ public sealed class SourceWizardTests
     }
 
     [Fact]
+    public void ShowsUnparsedLogoutLoginsAsPlainPromptInsteadOfWebLogin()
+    {
+        const string body = "Your logins:\n- alice (Alice) - CONNECTED";
+
+        var action = ClassifyLogoutReply(body, BridgeNetwork.LinkedIn);
+
+        Assert.Equal(SourceWizardReplyKind.Prompt, action.Kind);
+        Assert.Equal(SourceWizardPromptKind.GenericInput, action.Prompt?.Kind);
+        Assert.Equal(body, action.Prompt?.Instruction);
+    }
+
+    [Fact]
     public void DetectsListedLoginsWithoutBackticks()
     {
         Assert.True(SourceWizardParser.HasNoListedLogins("Usage: `!wa logout <login ID>`\n\nYour logins:"));
@@ -114,6 +126,7 @@ public sealed class SourceWizardTests
         Assert.False(SourceWizardParser.HasNoListedLogins("Your logins:\n1. alice (Alice)"));
         Assert.False(SourceWizardParser.HasNoListedLogins("Your logins:\n2) alice (Alice)"));
         Assert.False(SourceWizardParser.HasNoListedLogins("Your logins:\n• alice (Alice)"));
+        Assert.False(SourceWizardParser.HasNoListedLogins("Your logins:\n+ alice (Alice)"));
         Assert.False(SourceWizardParser.HasNoListedLogins("Your logins:\n* `393331234567` (Lorenzo)"));
     }
 }

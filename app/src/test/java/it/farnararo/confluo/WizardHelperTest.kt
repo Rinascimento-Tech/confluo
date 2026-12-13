@@ -78,6 +78,7 @@ class WizardHelperTest {
         assertFalse(hasNoListedLogins("Your logins:\n1. alice (Alice)"))
         assertFalse(hasNoListedLogins("Your logins:\n2) alice (Alice)"))
         assertFalse(hasNoListedLogins("Your logins:\n• alice (Alice)"))
+        assertFalse(hasNoListedLogins("Your logins:\n+ alice (Alice)"))
         assertFalse(hasNoListedLogins("Your logins:\n* `393331234567` (Lorenzo)"))
     }
 }

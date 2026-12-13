@@ -117,7 +117,7 @@ internal fun parseBridgeLogins(message: String): List<BridgeLoginEntry> {
     }
 }
 
-private val LIST_ITEM_LINE_REGEX = Regex("""^([-*•]|\d+[.)])""")
+private val LIST_ITEM_LINE_REGEX = Regex("""^([-*+•]|\d+[.)])""")
 
 internal fun hasNoListedLogins(message: String): Boolean =
     parseBridgeLogins(message).isEmpty() && message.lines().none { LIST_ITEM_LINE_REGEX.containsMatchIn(it.trim()) }

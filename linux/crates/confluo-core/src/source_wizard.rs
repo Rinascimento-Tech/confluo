@@ -270,7 +270,7 @@ pub fn has_no_listed_logins(message: &str) -> bool {
 
 fn is_list_item_line(line: &str) -> bool {
     let trimmed = line.trim();
-    if trimmed.starts_with(['-', '*', '•']) {
+    if trimmed.starts_with(['-', '*', '+', '•']) {
         return true;
     }
     let after_number = trimmed.trim_start_matches(|c: char| c.is_ascii_digit());
@@ -509,6 +509,10 @@ pub fn classify_bot_message(
         if has_no_listed_logins(body_trimmed) {
             return WizardReplyAction::LogoutSuccess;
         }
+        return WizardReplyAction::Prompt(WizardPrompt::GenericInput {
+            instruction: body_trimmed.to_string(),
+            field_label: "Risposta".to_string(),
+        });
     }
 
     if lower.contains("successfully logged in")
@@ -673,6 +677,21 @@ mod tests {
     }
 
     #[test]
+    fn shows_unparsed_logout_logins_as_plain_prompt_instead_of_web_login() {
+        let body = "Your logins:\n- alice (Alice) - CONNECTED";
+        let msg = bot_msg(body);
+        let action =
+            classify_bot_message(BridgeNetwork::LinkedIn, &msg, Some("logout"), false, false);
+        assert_eq!(
+            action,
+            WizardReplyAction::Prompt(WizardPrompt::GenericInput {
+                instruction: body.to_string(),
+                field_label: "Risposta".to_string(),
+            })
+        );
+    }
+
+    #[test]
     fn detects_listed_logins_without_backticks() {
         assert!(has_no_listed_logins(
             "Usage: `!wa logout <login ID>`\n\nYour logins:"
@@ -683,5 +702,6 @@ mod tests {
         assert!(!has_no_listed_logins("Your logins:\n1. alice (Alice)"));
         assert!(!has_no_listed_logins("Your logins:\n2) alice (Alice)"));
         assert!(!has_no_listed_logins("Your logins:\n• alice (Alice)"));
+        assert!(!has_no_listed_logins("Your logins:\n+ alice (Alice)"));
     }
 }

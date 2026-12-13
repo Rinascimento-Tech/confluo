@@ -243,7 +243,7 @@ public enum SourceWizardParser {
 
     private static func isListItemLine(_ rawLine: String) -> Bool {
         let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-        if line.hasPrefix("-") || line.hasPrefix("*") || line.hasPrefix("•") {
+        if line.hasPrefix("-") || line.hasPrefix("*") || line.hasPrefix("+") || line.hasPrefix("•") {
             return true
         }
         let afterNumber = line.drop(while: { $0.isASCII && $0.isNumber })
@@ -402,6 +402,7 @@ public enum SourceWizardParser {
             if hasNoListedLogins(in: body) {
                 return .logoutSuccess
             }
+            return .prompt(.genericInput(instruction: body, fieldLabel: "Risposta"))
         }
 
         if lower.contains("successfully logged in")

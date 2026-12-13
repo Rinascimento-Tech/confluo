@@ -271,7 +271,7 @@ public static class SourceWizardParser
     private static bool IsListItemLine(string rawLine)
     {
         var line = rawLine.Trim();
-        if (line.StartsWith('-') || line.StartsWith('*') || line.StartsWith('•'))
+        if (line.StartsWith('-') || line.StartsWith('*') || line.StartsWith('+') || line.StartsWith('•'))
         {
             return true;
         }
@@ -475,6 +475,9 @@ public static class SourceWizardParser
             {
                 return new SourceWizardReplyAction(SourceWizardReplyKind.LogoutSuccess);
             }
+            return new SourceWizardReplyAction(
+                SourceWizardReplyKind.Prompt,
+                Prompt: new SourceWizardPrompt(SourceWizardPromptKind.GenericInput, Instruction: body, FieldLabel: "Risposta"));
         }
 
         if (lower.Contains("successfully logged in") ||
