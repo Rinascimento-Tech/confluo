@@ -28,8 +28,19 @@ private actor MockMatrixSession: MatrixSessionProtocol {
         storedCredentials = nil
     }
 
+    var syncError: MatrixError?
+    var syncCallCount = 0
+
+    func setSyncError(_ error: MatrixError?) {
+        syncError = error
+    }
+
     func sync(since: String?, timeoutMs: Int) async throws -> SyncBatch {
-        SyncBatch(nextBatch: "batch-1")
+        syncCallCount += 1
+        if let syncError {
+            throw syncError
+        }
+        return SyncBatch(nextBatch: "batch-1")
     }
 
     func loadMessages(roomId: String, from: String?, limit: Int) async throws -> TimelinePage {
@@ -277,5 +288,48 @@ final class ConfluoStoreTests: XCTestCase {
 
         await store.togglePin(roomId: "!r1:ex")
         XCTAssertEqual(store.rooms.first?.isPinned, true)
+    }
+
+    func testUnauthorizedSyncClearsSessionAndAllowsNewLogin() async throws {
+        let mock = MockMatrixSession()
+        await mock.setSyncError(.unauthorized)
+        let credentialStore = InMemoryCredentialStore(initial: SessionCredentials(
+            homeserverURL: "https://matrix.example.org",
+            userId: "@me:example.org",
+            accessToken: "revoked-token",
+            deviceId: "D1"
+        ))
+        let store = ConfluoStore(client: mock, credentialStore: credentialStore)
+
+        await store.restoreSession()
+        try await waitUntil { !store.isAuthenticated }
+
+        XCTAssertNil(try credentialStore.load())
+        XCTAssertEqual(store.syncStatus, .disconnected)
+        XCTAssertEqual(store.errorMessage, ConfluoStore.sessionRevokedMessage)
+        let syncCallsAfterRevocation = await mock.syncCallCount
+        XCTAssertEqual(syncCallsAfterRevocation, 1)
+
+        await mock.setSyncError(.networkError("offline"))
+        await store.login(homeserver: "https://matrix.example.org", username: "me", password: "secret")
+
+        XCTAssertTrue(store.isAuthenticated)
+        XCTAssertNotNil(try credentialStore.load())
+        try await waitUntil { await mock.syncCallCount == 2 }
+        store.stopSyncLoop()
+    }
+
+    private func waitUntil(
+        timeoutSeconds: Double = 2,
+        _ condition: () async -> Bool
+    ) async throws {
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
+        while Date() < deadline {
+            if await condition() {
+                return
+            }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTFail("Condition not met within \(timeoutSeconds)s")
     }
 }

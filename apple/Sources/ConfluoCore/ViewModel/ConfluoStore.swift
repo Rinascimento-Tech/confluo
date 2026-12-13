@@ -118,6 +118,7 @@ public final class ConfluoStore {
     private static let sttBaseURLKey = "confluo.stt.baseURL"
     private static let incognitoGlobalKey = "confluo.incognito.global"
     private static let incognitoRoomsKey = "confluo.incognito.rooms"
+    static let sessionRevokedMessage = "Sessione scaduta o revocata. Accedi di nuovo."
 
     public init(
         client: any MatrixSessionProtocol = MatrixHTTPClient(),
@@ -451,6 +452,17 @@ public final class ConfluoStore {
         stopSyncLoop()
         try? await client.logout()
         try? credentialStore.clear()
+        resetSessionState()
+    }
+
+    private func endRevokedSession() {
+        syncTask = nil
+        try? credentialStore.clear()
+        resetSessionState()
+        errorMessage = Self.sessionRevokedMessage
+    }
+
+    private func resetSessionState() {
         credentials = nil
         rooms = []
         activeRoomId = nil
@@ -509,8 +521,9 @@ public final class ConfluoStore {
                 } catch is CancellationError {
                     break
                 } catch MatrixError.unauthorized {
-                    self.syncStatus = .error
-                    self.errorMessage = MatrixError.unauthorized.errorDescription
+                    if !Task.isCancelled {
+                        self.endRevokedSession()
+                    }
                     break
                 } catch {
                     self.syncStatus = .offline
