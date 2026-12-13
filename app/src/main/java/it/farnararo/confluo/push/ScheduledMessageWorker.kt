@@ -10,9 +10,8 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import it.farnararo.confluo.ConfluoApp
+import it.farnararo.confluo.data.MatrixClientManager
 import it.farnararo.confluo.model.ScheduledMessage
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
 class ScheduledMessageWorker(
@@ -26,7 +25,8 @@ class ScheduledMessageWorker(
         val pending = app.sessionStore.loadScheduledMessages()
         val item = pending.firstOrNull { it.id == scheduleId && !it.failed } ?: return Result.success()
 
-        return when (scheduledSendOutcome(sendScheduled(app, item), runAttemptCount)) {
+        val sent = app.backgroundSync.holdSync { sendScheduled(app.matrixManager, item) }
+        return when (scheduledSendOutcome(sent, runAttemptCount)) {
             ScheduledSendOutcome.SENT -> {
                 val remaining = app.sessionStore.loadScheduledMessages().filterNot { it.id == scheduleId }
                 app.sessionStore.saveScheduledMessages(remaining)
@@ -35,30 +35,21 @@ class ScheduledMessageWorker(
             ScheduledSendOutcome.RETRY -> Result.retry()
             ScheduledSendOutcome.GIVE_UP -> {
                 app.sessionStore.saveScheduledMessages(app.sessionStore.loadScheduledMessages().markedFailed(scheduleId))
-                NotificationHelper.showScheduledMessageFailedNotification(app, item)
+                showScheduledMessageFailedNotification(app, item)
                 Result.failure()
             }
         }
     }
 
-    private suspend fun sendScheduled(app: ConfluoApp, item: ScheduledMessage): Boolean {
-        val manager = app.matrixManager
+    private suspend fun sendScheduled(manager: MatrixClientManager, item: ScheduledMessage): Boolean {
         val startedSyncHere = if (!manager.isLoggedIn.value) {
             if (!manager.tryRestoreSession()) return false
             true
         } else {
             manager.resumeSyncIfPaused()
         }
-        try {
-            if (startedSyncHere) manager.awaitFreshRooms(FRESH_ROOMS_TIMEOUT_MS)
-            return manager.sendTextToRoom(item.roomId, item.text, item.replyToEventId)
-        } finally {
-            if (startedSyncHere) {
-                withContext(NonCancellable) {
-                    manager.pauseSyncIf { !app.isInForeground }
-                }
-            }
-        }
+        if (startedSyncHere) manager.awaitFreshRooms(FRESH_ROOMS_TIMEOUT_MS)
+        return manager.sendTextToRoom(item.roomId, item.text, item.replyToEventId)
     }
 
     companion object {
