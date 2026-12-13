@@ -270,11 +270,15 @@ public sealed class ConfluoViewModelTests
                 ct);
         };
 
-        vm.UiDispatcher = action => _ = Task.Run(async () =>
+        vm.UiDispatcher = action =>
         {
-            await Task.Delay(40);
-            action();
-        });
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(40);
+                action();
+            });
+            return true;
+        };
 
         vm.StartSyncLoop();
         var appliedBeforeSecondSync = await secondSyncStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -282,6 +286,84 @@ public sealed class ConfluoViewModelTests
 
         Assert.True(appliedBeforeSecondSync);
         Assert.Equal(new string?[] { null, "batch_1" }, seenTokens);
+    }
+
+    [Fact]
+    public async Task SyncLoop_KeepsPreviousTokenAndReappliesBatchWhenApplyThrows()
+    {
+        var fake = new FakeMatrixClient();
+        var seenTokens = new List<string?>();
+        var thirdSyncStarted = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var failedOnce = false;
+
+        using var vm = new ConfluoViewModel(fake, new InMemoryCredentialStore());
+        fake.SyncHandler = (since, _, ct) =>
+        {
+            seenTokens.Add(since);
+            if (seenTokens.Count <= 2)
+            {
+                return Task.FromResult(new SyncResult(
+                    "batch_1",
+                    new[] { MakeRoom("!r1", "Marco", BridgeNetwork.WhatsApp, 1000) },
+                    Array.Empty<string>(),
+                    Array.Empty<string>()));
+            }
+
+            thirdSyncStarted.TrySetResult(vm.FilteredRooms.Count);
+            return Task.Delay(Timeout.Infinite, ct).ContinueWith(
+                _ => new SyncResult("batch_2", Array.Empty<RoomSyncUpdate>(), Array.Empty<string>(), Array.Empty<string>()),
+                ct);
+        };
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ConfluoViewModel.ActiveNetworks) && !failedOnce)
+            {
+                failedOnce = true;
+                throw new InvalidOperationException("binding failed while applying the batch");
+            }
+        };
+
+        vm.StartSyncLoop();
+        var roomsWhenThirdSyncStarted = await thirdSyncStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        vm.StopSyncLoop();
+
+        Assert.Equal(new string?[] { null, null, "batch_1" }, seenTokens);
+        Assert.Equal(1, roomsWhenThirdSyncStarted);
+    }
+
+    [Fact]
+    public async Task SyncLoop_DoesNotHangAndKeepsTokenWhenUiDispatcherRejectsWork()
+    {
+        var fake = new FakeMatrixClient();
+        var seenTokens = new List<string?>();
+        var secondSyncStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        using var vm = new ConfluoViewModel(fake, new InMemoryCredentialStore());
+        fake.SyncHandler = (since, _, ct) =>
+        {
+            seenTokens.Add(since);
+            if (seenTokens.Count == 1)
+            {
+                return Task.FromResult(new SyncResult(
+                    "batch_1",
+                    new[] { MakeRoom("!r1", "Marco", BridgeNetwork.WhatsApp, 1000) },
+                    Array.Empty<string>(),
+                    Array.Empty<string>()));
+            }
+
+            secondSyncStarted.TrySetResult(true);
+            return Task.Delay(Timeout.Infinite, ct).ContinueWith(
+                _ => new SyncResult("batch_2", Array.Empty<RoomSyncUpdate>(), Array.Empty<string>(), Array.Empty<string>()),
+                ct);
+        };
+        vm.UiDispatcher = _ => false;
+
+        vm.StartSyncLoop();
+        await secondSyncStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        vm.StopSyncLoop();
+
+        Assert.Equal(new string?[] { null, null }, seenTokens);
+        Assert.Empty(vm.FilteredRooms);
     }
 
     [Fact]

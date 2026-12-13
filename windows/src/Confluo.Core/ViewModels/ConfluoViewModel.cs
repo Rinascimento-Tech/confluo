@@ -77,7 +77,7 @@ public sealed class ConfluoViewModel : ObservableObject, IDisposable
     /// <summary>
     /// Optional UI thread dispatcher hook (set by the WinUI 3 app via DispatcherQueue.TryEnqueue).
     /// </summary>
-    public Action<Action>? UiDispatcher { get; set; }
+    public Func<Action, bool>? UiDispatcher { get; set; }
 
     /// <summary>
     /// Raised when a new incoming message arrives after initial sync (used for desktop notifications).
@@ -579,11 +579,6 @@ public sealed class ConfluoViewModel : ObservableObject, IDisposable
                     (string.IsNullOrEmpty(result.NextBatch) ||
                      string.Equals(result.NextBatch, sinceToken, StringComparison.Ordinal));
 
-                if (!string.IsNullOrEmpty(result.NextBatch))
-                {
-                    _nextBatchToken = result.NextBatch;
-                }
-
                 await RunOnUiAsync(() =>
                 {
                     ApplySyncResult(result);
@@ -647,10 +642,6 @@ public sealed class ConfluoViewModel : ObservableObject, IDisposable
     /// </summary>
     public void ApplySyncResult(SyncResult result)
     {
-        if (!string.IsNullOrEmpty(result.NextBatch))
-        {
-            _nextBatchToken = result.NextBatch;
-        }
         var notificationsToRaise = new List<(ChatRoomSummary Room, ChatMessage Message)>();
 
         foreach (var leftId in result.LeftRoomIds)
@@ -828,6 +819,11 @@ public sealed class ConfluoViewModel : ObservableObject, IDisposable
             ActiveRoom = updatedActive;
             SyncActiveMessagesCollection(updatedActive.Id);
             UpdateTypingText(updatedActive.Id);
+        }
+
+        if (!string.IsNullOrEmpty(result.NextBatch))
+        {
+            _nextBatchToken = result.NextBatch;
         }
 
         var domain = _matrixClient.CurrentSession?.HomeserverDomain ?? string.Empty;
@@ -2414,7 +2410,7 @@ public sealed class ConfluoViewModel : ObservableObject, IDisposable
 
         var tcs = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var reg = ct.Register(() => tcs.TrySetCanceled(ct));
-        UiDispatcher(() =>
+        var enqueued = UiDispatcher(() =>
         {
             if (ct.IsCancellationRequested)
             {
@@ -2432,6 +2428,11 @@ public sealed class ConfluoViewModel : ObservableObject, IDisposable
                 tcs.TrySetException(ex);
             }
         });
+        if (!enqueued)
+        {
+            tcs.TrySetException(new InvalidOperationException("The UI dispatcher rejected the work item."));
+        }
+
         await tcs.Task.ConfigureAwait(false);
     }
 
