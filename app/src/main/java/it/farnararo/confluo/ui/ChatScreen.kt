@@ -639,11 +639,7 @@ fun ChatScreen(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = if (sched.failed) {
-                                            "Non inviato · ${formatMessageTime(sched.scheduledAtMs)}"
-                                        } else {
-                                            "Programmato · ${formatMessageTime(sched.scheduledAtMs)}"
-                                        },
+                                        text = scheduledMessageStatus(sched, formatMessageTime(sched.scheduledAtMs)),
                                         color = if (sched.failed) ConfluoError else ConfluoPrimary,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
