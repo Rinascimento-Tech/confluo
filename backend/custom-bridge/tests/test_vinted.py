@@ -359,6 +359,7 @@ def test_vinted_failed_login_keeps_the_working_session(vinted_env):
         _, store, _, vinted_transport, vinted = vinted_env
         working_cookies = f"access_token_web={_make_jwt('777')}; _vinted_fr_session=sess1"
         working_session = await vinted.login_with_input(working_cookies)
+        vinted._client.cookies.set("datadome", "rotated-by-server", domain=".vinted.it", path="/")
 
         vinted_transport.block_antibot = True
         with pytest.raises(ValueError, match="anti-bot"):
@@ -368,6 +369,30 @@ def test_vinted_failed_login_keeps_the_working_session(vinted_env):
 
         assert vinted._current_session_dict() == working_session
         assert vinted._client.cookies.get("_vinted_fr_session") == "sess1"
+        assert vinted._client.cookies.get("datadome") == "rotated-by-server"
+        store.close()
+
+    asyncio.run(_run())
+
+
+def test_vinted_login_holds_the_connector_lock_while_validating(vinted_env, monkeypatch):
+    async def _run():
+        bridge, store, _, vinted_transport, vinted = vinted_env
+        working_cookies = f"access_token_web={_make_jwt('777')}; _vinted_fr_session=sess1"
+        await vinted.login_with_input(working_cookies)
+        vinted_transport.block_antibot = True
+        lock_held_during_validation: list[bool] = []
+        validate_session = vinted._validate_and_hydrate_session
+
+        async def validate_while_a_poll_could_run() -> None:
+            lock_held_during_validation.append(bridge._connector_lock(vinted).locked())
+            await validate_session()
+
+        monkeypatch.setattr(vinted, "_validate_and_hydrate_session", validate_while_a_poll_could_run)
+        await bridge._perform_login(vinted, "!mgmt:example.com", "access_token_web=a.b.c; x=y")
+
+        assert lock_held_during_validation == [True]
+        assert vinted.cookies == working_cookies
         store.close()
 
     asyncio.run(_run())

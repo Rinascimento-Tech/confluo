@@ -582,7 +582,6 @@ def test_ebay_web_preserves_custom_user_agent_and_detects_antibot():
     asyncio.run(_run())
 
 
-
 def test_ebay_failed_login_keeps_the_working_session():
     async def _run():
         transport = FakeEbayWebTransport()
@@ -598,5 +597,26 @@ def test_ebay_failed_login_keeps_the_working_session():
         assert ebay._client.cookies.get("s") == "valid_cookie"
         threads, _ = await ebay.fetch_updates()
         assert len(threads) == 2
+
+    asyncio.run(_run())
+
+
+def test_ebay_failed_cookie_login_keeps_the_oauth_session():
+    async def _run():
+        ebay = EbayConnector(
+            api_base_url="https://api.ebay.com",
+            http_client=httpx.AsyncClient(transport=FakeEbayTransport()),
+        )
+        working_session = await ebay.login_with_input(
+            json.dumps({"access_token": "tok-1", "username": "seller_lorenzo"})
+        )
+
+        with pytest.raises(RuntimeError):
+            await ebay.login_with_input("s=mistyped; nonsession=abc")
+
+        assert ebay.access_token == "tok-1"
+        assert ebay._session_payload() == working_session
+        threads, _ = await ebay.fetch_updates()
+        assert len(threads) == 1
 
     asyncio.run(_run())
