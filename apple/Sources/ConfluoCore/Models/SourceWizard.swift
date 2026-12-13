@@ -236,6 +236,20 @@ public enum SourceWizardParser {
         return result
     }
 
+    public static func hasNoListedLogins(in message: String) -> Bool {
+        parseBridgeLogins(from: message).isEmpty
+            && !message.components(separatedBy: .newlines).contains(where: isListItemLine)
+    }
+
+    private static func isListItemLine(_ rawLine: String) -> Bool {
+        let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        if line.hasPrefix("-") || line.hasPrefix("*") || line.hasPrefix("•") {
+            return true
+        }
+        let afterNumber = line.drop(while: { $0.isASCII && $0.isNumber })
+        return afterNumber.count < line.count && (afterNumber.hasPrefix(".") || afterNumber.hasPrefix(")"))
+    }
+
     public static func parsePrompt(network: BridgeNetwork, rawMessage: String) -> SourceWizardPrompt {
         let text = rawMessage.trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = text.lowercased()
@@ -385,7 +399,9 @@ public enum SourceWizardParser {
             if !logins.isEmpty {
                 return .selectLogoutLogin(logins)
             }
-            return .logoutSuccess
+            if hasNoListedLogins(in: body) {
+                return .logoutSuccess
+            }
         }
 
         if lower.contains("successfully logged in")

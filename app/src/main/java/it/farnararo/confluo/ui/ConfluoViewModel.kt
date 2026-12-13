@@ -117,6 +117,11 @@ internal fun parseBridgeLogins(message: String): List<BridgeLoginEntry> {
     }
 }
 
+private val LIST_ITEM_LINE_REGEX = Regex("""^([-*•]|\d+[.)])""")
+
+internal fun hasNoListedLogins(message: String): Boolean =
+    parseBridgeLogins(message).isEmpty() && message.lines().none { LIST_ITEM_LINE_REGEX.containsMatchIn(it.trim()) }
+
 private val CANCEL_CMD_BACKTICK_REGEX = Regex("""`([^`]*\bcancel)`""", RegexOption.IGNORE_CASE)
 
 internal fun isOngoingLoginMessage(bodyLower: String): Boolean {
@@ -1731,21 +1736,23 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
                 }
                 return
             }
-            val network = state.bridge.network
-            viewModelScope.launch {
-                manager.markBridgeDisconnected(network, true)
-                manager.clearNetworkChats(network)
-                if (_selectedNetwork.value == network) {
-                    _selectedNetwork.value = null
+            if (hasNoListedLogins(latestBot.body)) {
+                val network = state.bridge.network
+                viewModelScope.launch {
+                    manager.markBridgeDisconnected(network, true)
+                    manager.clearNetworkChats(network)
+                    if (_selectedNetwork.value == network) {
+                        _selectedNetwork.value = null
+                    }
                 }
+                _wizardState.value = state.copy(
+                    step = WizardStep.DISCONNECT_SUCCESS,
+                    botMessage = latestBot.body,
+                    qrImageBytes = null,
+                    logoutLogins = emptyList(),
+                )
+                return
             }
-            _wizardState.value = state.copy(
-                step = WizardStep.DISCONNECT_SUCCESS,
-                botMessage = latestBot.body,
-                qrImageBytes = null,
-                logoutLogins = emptyList(),
-            )
-            return
         }
 
         if (bodyLower.contains("successfully logged in") ||

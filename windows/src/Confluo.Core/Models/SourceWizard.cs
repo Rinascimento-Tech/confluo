@@ -265,6 +265,21 @@ public static class SourceWizardParser
         return entries;
     }
 
+    public static bool HasNoListedLogins(string message) =>
+        ParseBridgeLogins(message).Count == 0 && !message.Split('\n').Any(IsListItemLine);
+
+    private static bool IsListItemLine(string rawLine)
+    {
+        var line = rawLine.Trim();
+        if (line.StartsWith('-') || line.StartsWith('*') || line.StartsWith('•'))
+        {
+            return true;
+        }
+
+        var afterNumber = line.TrimStart('0', '1', '2', '3', '4', '5', '6', '7', '8', '9');
+        return afterNumber.Length < line.Length && (afterNumber.StartsWith('.') || afterNumber.StartsWith(')'));
+    }
+
     public static SourceWizardPrompt ParsePrompt(BridgeNetwork network, string rawMessage)
     {
         var text = rawMessage.Trim();
@@ -456,7 +471,10 @@ public static class SourceWizardParser
             {
                 return new SourceWizardReplyAction(SourceWizardReplyKind.SelectLogoutLogin, LogoutLogins: logins);
             }
-            return new SourceWizardReplyAction(SourceWizardReplyKind.LogoutSuccess);
+            if (HasNoListedLogins(body))
+            {
+                return new SourceWizardReplyAction(SourceWizardReplyKind.LogoutSuccess);
+            }
         }
 
         if (lower.Contains("successfully logged in") ||

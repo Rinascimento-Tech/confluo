@@ -329,4 +329,56 @@ public sealed class ConfluoViewModelTests
         Assert.Null(vm.ErrorMessage);
         Assert.Equal(SyncStatus.Running, vm.SyncStatus);
     }
+
+    private static ConfluoViewModel CreateViewModelWithWhatsAppBotMessage(string botMessage)
+    {
+        var botRoom = MakeRoom("!wa_bot", "WhatsApp bridge bot", BridgeNetwork.WhatsApp, 3000, isBotRoom: true);
+        var vm = new ConfluoViewModel(new FakeMatrixClient(), new InMemoryCredentialStore());
+        vm.ApplySyncResult(new SyncResult(
+            NextBatch: "b1",
+            JoinedRooms: new[]
+            {
+                botRoom with { Summary = botRoom.Summary with { LastMessage = botMessage } },
+                MakeRoom("!wa_chat", "Marco", BridgeNetwork.WhatsApp, 1000),
+            },
+            InvitedRoomIds: Array.Empty<string>(),
+            LeftRoomIds: Array.Empty<string>()));
+        return vm;
+    }
+
+    [Fact]
+    public void BotLogoutConfirmation_ClearsNetworkChats()
+    {
+        using var vm = CreateViewModelWithWhatsAppBotMessage("Successfully logged out");
+
+        Assert.DoesNotContain(vm.FilteredRooms, r => r.Id == "!wa_chat");
+    }
+
+    [Theory]
+    [InlineData("⚠️ Your message was not bridged: You're not logged in")]
+    [InlineData("Your logins:\n- alice (Alice) - CONNECTED")]
+    public void AmbiguousBotMessage_KeepsNetworkChats(string botMessage)
+    {
+        using var vm = CreateViewModelWithWhatsAppBotMessage(botMessage);
+
+        Assert.Contains(vm.FilteredRooms, r => r.Id == "!wa_chat");
+    }
+
+    [Fact]
+    public void NotLoggedInBotMessage_MarksBridgeDisconnected()
+    {
+        using var vm = CreateViewModelWithWhatsAppBotMessage("⚠️ Your message was not bridged: You're not logged in");
+
+        Assert.False(vm.Bridges.Single(b => b.Network == BridgeNetwork.WhatsApp).IsConnected);
+    }
+
+    [Fact]
+    public void BotLogoutDetectors_SeparateExplicitConfirmationsFromAmbiguousMessages()
+    {
+        Assert.True(ConfluoViewModel.IsBotLogoutConfirmation("Successfully logged out"));
+        Assert.False(ConfluoViewModel.IsBotLogoutConfirmation("You're not logged in"));
+        Assert.True(ConfluoViewModel.IsBotLogoutMessage("You're not logged in"));
+        Assert.True(ConfluoViewModel.IsBotLogoutMessage("Usage: `!wa logout <login ID>`\n\nYour logins:"));
+        Assert.False(ConfluoViewModel.IsBotLogoutMessage("Your logins:\n- alice (Alice) - CONNECTED"));
+    }
 }

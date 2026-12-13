@@ -1403,7 +1403,7 @@ public final class ConfluoStore {
 
     // MARK: - Bridges & New Chat
 
-    private func isBotLogoutMessage(_ msg: String) -> Bool {
+    func isBotLogoutConfirmation(_ msg: String) -> Bool {
         let lower = msg.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return lower.contains("successfully logged out")
             || lower.contains("you have been logged out")
@@ -1412,6 +1412,11 @@ public final class ConfluoStore {
             || lower.hasPrefix("logged out ")
             || lower.contains("deleted login")
             || lower.contains("removed login")
+    }
+
+    func isBotLogoutMessage(_ msg: String) -> Bool {
+        let lower = msg.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return isBotLogoutConfirmation(msg)
             || lower.contains("not logged in")
             || lower.contains("no logins")
             || lower.contains("no usable logins")
@@ -1419,13 +1424,13 @@ public final class ConfluoStore {
             || lower.contains("don't have any logins")
             || lower.contains("have no logins")
             || ((lower.contains("your logins:") || lower.contains("logout <login id>"))
-                && SourceWizardParser.parseBridgeLogins(from: msg).isEmpty)
+                && SourceWizardParser.hasNoListedLogins(in: msg))
     }
 
     private func networksWithOrphanedLogoutChats() -> [BridgeNetwork] {
         let loggedOutNets = Set(
             rooms
-                .filter { $0.isBridgeBotRoom && $0.network != .matrix && $0.network.category != .ai && isBotLogoutMessage($0.lastMessage) }
+                .filter { $0.isBridgeBotRoom && $0.network != .matrix && $0.network.category != .ai && isBotLogoutConfirmation($0.lastMessage) }
                 .map(\.network)
         )
         guard !loggedOutNets.isEmpty else { return [] }
