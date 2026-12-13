@@ -26,6 +26,12 @@ pub enum MatrixError {
     Api { status: u16, message: String },
     #[error("Troppe richieste (429, riprova tra {retry_after_ms}ms): {message}")]
     RateLimited { retry_after_ms: u64, message: String },
+    #[error("Sessione scaduta o revocata (401): {message}")]
+    Unauthorized {
+        errcode: Option<String>,
+        message: String,
+        soft_logout: bool,
+    },
     #[error("Risposta JSON non valida: {0}")]
     Parse(String),
 }
@@ -302,6 +308,18 @@ fn parse_error_response(status: u16, text: &str) -> MatrixError {
         .as_ref()
         .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(String::from))
         .unwrap_or_else(|| text.to_string());
+    if status == 401 {
+        return MatrixError::Unauthorized {
+            errcode: parsed
+                .as_ref()
+                .and_then(|v| v.get("errcode").and_then(|c| c.as_str()).map(String::from)),
+            message,
+            soft_logout: parsed
+                .as_ref()
+                .and_then(|v| v.get("soft_logout").and_then(|s| s.as_bool()))
+                .unwrap_or(false),
+        };
+    }
     if status == 429 {
         let retry_after_ms = parsed
             .as_ref()
@@ -1749,6 +1767,69 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn parses_unauthorized_401_unknown_token_as_hard_logout() {
+        let err = parse_error_response(
+            401,
+            r#"{"errcode":"M_UNKNOWN_TOKEN","error":"Invalid access token passed."}"#,
+        );
+        assert!(matches!(
+            err,
+            MatrixError::Unauthorized {
+                ref errcode,
+                ref message,
+                soft_logout: false,
+            } if errcode.as_deref() == Some("M_UNKNOWN_TOKEN")
+                && message == "Invalid access token passed."
+        ));
+    }
+
+    #[test]
+    fn parses_unauthorized_401_soft_logout_flag() {
+        let soft = parse_error_response(
+            401,
+            r#"{"errcode":"M_UNKNOWN_TOKEN","error":"Token expired","soft_logout":true}"#,
+        );
+        assert!(matches!(
+            soft,
+            MatrixError::Unauthorized {
+                soft_logout: true,
+                ..
+            }
+        ));
+
+        let hard = parse_error_response(
+            401,
+            r#"{"errcode":"M_UNKNOWN_TOKEN","error":"Token revoked","soft_logout":false}"#,
+        );
+        assert!(matches!(
+            hard,
+            MatrixError::Unauthorized {
+                soft_logout: false,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn parses_unauthorized_401_without_body() {
+        let err = parse_error_response(401, "");
+        assert!(matches!(
+            err,
+            MatrixError::Unauthorized {
+                errcode: None,
+                soft_logout: false,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn keeps_403_as_generic_api_error() {
+        let err = parse_error_response(403, r#"{"errcode":"M_FORBIDDEN","error":"Forbidden"}"#);
+        assert!(matches!(err, MatrixError::Api { status: 403, .. }));
     }
 
     #[test]

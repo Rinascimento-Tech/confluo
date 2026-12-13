@@ -163,6 +163,11 @@ pub enum UiEvent {
     },
     NetworkChatsCleared,
     LoggedOut,
+    SessionEnded {
+        message: String,
+        homeserver: Option<String>,
+        user_id: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone)]

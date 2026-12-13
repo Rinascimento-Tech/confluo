@@ -13,6 +13,8 @@ use crate::ui::build_logo_image;
 
 pub struct LoginView {
     pub root: gtk4::Box,
+    homeserver_row: adw::EntryRow,
+    username_row: adw::EntryRow,
     password_row: adw::PasswordEntryRow,
     spinner: gtk4::Spinner,
     submit_btn: gtk4::Button,
@@ -185,6 +187,8 @@ impl LoginView {
 
         Self {
             root,
+            homeserver_row,
+            username_row,
             password_row,
             spinner,
             submit_btn,
@@ -206,6 +210,21 @@ impl LoginView {
         self.spinner.set_visible(false);
         self.submit_btn.set_sensitive(true);
         self.error_label.set_visible(false);
+    }
+
+    pub fn show_session_ended(
+        &self,
+        message: &str,
+        homeserver: Option<&str>,
+        user_id: Option<&str>,
+    ) {
+        if let Some(homeserver) = homeserver {
+            self.homeserver_row.set_text(homeserver);
+        }
+        if let Some(user_id) = user_id {
+            self.username_row.set_text(user_id);
+        }
+        self.set_error(message);
     }
 }
 

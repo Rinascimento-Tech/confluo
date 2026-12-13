@@ -433,8 +433,7 @@ impl SettingsView {
                             if let Some(c) = creds {
                                 let _ = ctx_bg.matrix.logout(&c).await;
                             }
-                            SecretStore::clear_session().await;
-                            SecretStore::clear_recovery_key().await;
+                            SecretStore::clear_session_and_recovery_key().await;
                             ctx_bg.emit(UiEvent::LoggedOut);
                         });
                     }
