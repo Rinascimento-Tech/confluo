@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices.WindowsRuntime;
+using Confluo.Core.Models;
 using Confluo.Core.Pairing;
 using Confluo.Core.Setup;
 using Confluo.Core.ViewModels;
@@ -27,6 +28,21 @@ public sealed partial class LoginView : UserControl
     public void Bind(ConfluoViewModel viewModel)
     {
         _viewModel = viewModel;
+    }
+
+    public void ShowSessionEnded(SessionEndedNotice notice)
+    {
+        if (!string.IsNullOrWhiteSpace(notice.HomeserverUrl))
+        {
+            HomeserverBox.Text = notice.HomeserverUrl;
+        }
+
+        if (!string.IsNullOrWhiteSpace(notice.UserId))
+        {
+            UsernameBox.Text = notice.UserId;
+        }
+
+        ShowInfoBar(InfoBarSeverity.Warning, "Sessione terminata", notice.Message);
     }
 
     private async void LoginButton_Click(object sender, RoutedEventArgs e)

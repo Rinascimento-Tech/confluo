@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Confluo.Core.Tests;
 
-public sealed class ConfluoViewModelTests
+public sealed partial class ConfluoViewModelTests
 {
     private sealed class InMemoryCredentialStore : ICredentialStore
     {
