@@ -714,7 +714,7 @@
                                                     TextWrapping="Wrap"
                                                     Visibility="{Binding HasTranscriptionError, Converter={StaticResource BoolToVisibilityConverter}}" />
 
-                                                <!-- Footer: edited + timestamp -->
+                                                <!-- Footer: edited + timestamp + read receipt -->
                                                 <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
                                                     <TextBlock
                                                         Text="modificato"
@@ -727,6 +727,13 @@
                                                         FontSize="10"
                                                         Opacity="0.75"
                                                         Foreground="{ThemeResource ConfluoTextPrimaryBrush}" />
+                                                    <TextBlock
+                                                        Text="{x:Bind ReceiptGlyph}"
+                                                        FontSize="10"
+                                                        FontWeight="SemiBold"
+                                                        Opacity="0.9"
+                                                        Foreground="{ThemeResource ConfluoTextPrimaryBrush}"
+                                                        Visibility="{Binding ShowReceiptGlyph, Converter={StaticResource BoolToVisibilityConverter}}" />
                                                 </StackPanel>
                                             </StackPanel>
                                         </Border>

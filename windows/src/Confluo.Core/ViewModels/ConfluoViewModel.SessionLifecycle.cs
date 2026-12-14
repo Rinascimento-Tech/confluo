@@ -90,6 +90,7 @@ public sealed partial class ConfluoViewModel
         _prevBatchByRoom.Clear();
         _reachedHistoryStartRooms.Clear();
         _typingByRoom.Clear();
+        _readReceiptEntriesByRoom.Clear();
         _localMarkedUnread.Clear();
         CancelAllBridgeCleanups();
         _disconnectedNetworks.Clear();

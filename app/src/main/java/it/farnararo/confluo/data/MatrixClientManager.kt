@@ -2654,7 +2654,7 @@ class MatrixClientManager(
             override fun onUpdate(diff: List<TimelineDiff>) {
                 synchronized(mappedTimeline) {
                     applyTimelineDiffIncremental(mappedTimeline, diff)
-                    val mapped = mappedTimeline.snapshot()
+                    val mapped = ReadReceiptPolicy.propagateReadReceipts(mappedTimeline.snapshot())
                     mapped.lastOrNull()?.let { last ->
                         val updated = RoomMessagePreview(
                             text = last.body,
@@ -2758,9 +2758,17 @@ class MatrixClientManager(
         }
         val myId = _currentUserId.value
         val homeserverDomain = myId?.substringAfter(':', "")?.takeIf { it.isNotBlank() }
+        val ownGhostsSnapshot = synchronized(ownBridgeGhostIds) { ownBridgeGhostIds.toSet() }
         val isOwnMessage = event.isOwn ||
-            synchronized(ownBridgeGhostIds) { event.sender in ownBridgeGhostIds } ||
+            event.sender in ownGhostsSnapshot ||
             isOwnCustomBridgeGhost(event.sender, rawSenderName, homeserverDomain)
+        val isReadByOthers = event.readReceipts.keys.any { readerId ->
+            ReadReceiptPolicy.isExternalReader(
+                userId = readerId,
+                selfUserId = myId,
+                ownGhostIds = ownGhostsSnapshot,
+            )
+        }
         val senderAvatarUrl = (event.senderProfile as? ProfileDetails.Ready)?.avatarUrl
         val senderName = contactNameResolver.resolveSenderDisplayName(
             rawSenderName = rawSenderName,
@@ -2796,6 +2804,8 @@ class MatrixClientManager(
                 body = sysText,
                 kind = MessageKind.NOTICE,
                 sendStatus = sendStatus,
+                isReadByOthers = isReadByOthers,
+                roomId = roomId,
             )
         }
 
@@ -2858,6 +2868,7 @@ class MatrixClientManager(
                     reactions = reactions,
                     sendStatus = sendStatus,
                     isEdited = mc.isEdited,
+                    isReadByOthers = isReadByOthers,
                     roomId = roomId,
                     network = network,
                 )
@@ -2872,6 +2883,7 @@ class MatrixClientManager(
                 body = "Messaggio eliminato",
                 kind = MessageKind.REDACTED,
                 sendStatus = sendStatus,
+                isReadByOthers = isReadByOthers,
                 roomId = roomId,
                 network = network,
             )

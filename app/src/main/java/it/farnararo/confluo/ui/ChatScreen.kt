@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Refresh
@@ -1629,23 +1630,45 @@ private fun MessageMetaRow(
             lineHeight = MESSAGE_META_LINE_HEIGHT,
             letterSpacing = 0.sp,
         )
-        if (message.sendStatus == SendStatus.SENDING) {
-            Text(
-                text = " • …",
-                color = metaColor,
-                fontSize = MESSAGE_META_TEXT_SIZE,
-                lineHeight = MESSAGE_META_LINE_HEIGHT,
-                letterSpacing = 0.sp,
-            )
-        } else if (message.sendStatus == SendStatus.FAILED) {
-            Text(
-                text = " • !",
-                color = ConfluoError,
-                fontSize = MESSAGE_META_TEXT_SIZE,
-                lineHeight = MESSAGE_META_LINE_HEIGHT,
-                letterSpacing = 0.sp,
-                fontWeight = FontWeight.Bold,
-            )
+        if (message.isOwn) {
+            Spacer(modifier = Modifier.width(3.dp))
+            when (message.sendStatus) {
+                SendStatus.SENDING -> {
+                    Icon(
+                        imageVector = Icons.Default.Schedule,
+                        contentDescription = "Invio in corso",
+                        tint = metaColor,
+                        modifier = Modifier.size(12.dp),
+                    )
+                }
+                SendStatus.FAILED -> {
+                    Text(
+                        text = "!",
+                        color = ConfluoError,
+                        fontSize = MESSAGE_META_TEXT_SIZE,
+                        lineHeight = MESSAGE_META_LINE_HEIGHT,
+                        letterSpacing = 0.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                SendStatus.SENT -> {
+                    if (message.isReadByOthers) {
+                        Icon(
+                            imageVector = Icons.Default.DoneAll,
+                            contentDescription = "Letto",
+                            tint = Color(0xFF93C5FD),
+                            modifier = Modifier.size(14.dp),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Inviato",
+                            tint = metaColor,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
+                }
+            }
         }
     }
 }

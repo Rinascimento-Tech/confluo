@@ -191,6 +191,7 @@ pub struct AppData {
     pub timelines: HashMap<String, Vec<ChatMessage>>,
     pub prev_batches: HashMap<String, String>,
     pub typing_users: HashMap<String, Vec<String>>,
+    pub read_receipt_events_by_room: HashMap<String, HashSet<(String, String)>>,
     pub selected_room_id: Option<String>,
     pub active_tab: InboxTab,
     pub active_network_filter: Option<BridgeNetwork>,
@@ -221,6 +222,7 @@ impl Default for AppData {
             timelines: HashMap::new(),
             prev_batches: HashMap::new(),
             typing_users: HashMap::new(),
+            read_receipt_events_by_room: HashMap::new(),
             selected_room_id: None,
             active_tab: InboxTab::Inbox,
             active_network_filter: None,
@@ -500,6 +502,7 @@ impl AppData {
             self.timelines.remove(rid);
             self.prev_batches.remove(rid);
             self.typing_users.remove(rid);
+            self.read_receipt_events_by_room.remove(rid);
             self.optimistic_reads.clear(rid);
             hidden_set.insert(rid.clone());
         }
@@ -523,6 +526,7 @@ impl AppData {
             self.timelines.remove(left_id);
             self.prev_batches.remove(left_id);
             self.typing_users.remove(left_id);
+            self.read_receipt_events_by_room.remove(left_id);
             self.optimistic_reads.clear(left_id);
             for set in self.hidden_leaving_room_ids.values_mut() {
                 set.remove(left_id);
@@ -776,7 +780,40 @@ impl AppData {
             self.typing_users.insert(room_id, users);
         }
 
+        for (room_id, entries) in batch.read_receipt_events {
+            self.read_receipt_events_by_room
+                .entry(room_id)
+                .or_default()
+                .extend(entries);
+        }
+
+        self.apply_all_read_receipts();
+
         notifications
+    }
+
+    pub fn apply_read_receipts_for_room(&mut self, room_id: &str) {
+        let Some(entries) = self.read_receipt_events_by_room.get(room_id) else {
+            return;
+        };
+        let filtered: HashSet<String> = entries
+            .iter()
+            .filter(|(_, reader)| !self.own_bridge_ghost_ids.contains(reader))
+            .map(|(event_id, _)| event_id.clone())
+            .collect();
+        if filtered.is_empty() {
+            return;
+        }
+        if let Some(messages) = self.timelines.get_mut(room_id) {
+            confluo_core::receipts::apply_read_receipts(messages, &filtered);
+        }
+    }
+
+    pub fn apply_all_read_receipts(&mut self) {
+        let room_ids: Vec<String> = self.read_receipt_events_by_room.keys().cloned().collect();
+        for room_id in room_ids {
+            self.apply_read_receipts_for_room(&room_id);
+        }
     }
 }
 

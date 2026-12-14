@@ -526,6 +526,7 @@ data class ChatMessage(
     val reactions: List<ReactionCount> = emptyList(),
     val sendStatus: SendStatus = SendStatus.SENT,
     val isEdited: Boolean = false,
+    val isReadByOthers: Boolean = false,
     val roomId: String = "",
     val network: BridgeNetwork? = null,
 )

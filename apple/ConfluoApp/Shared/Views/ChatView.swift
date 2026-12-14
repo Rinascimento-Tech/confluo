@@ -937,9 +937,17 @@ private struct MessageBubbleRow: View {
                 .font(.system(size: 9))
                 .foregroundStyle(metaColor)
         case .sent:
-            Image(systemName: "checkmark")
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(metaColor)
+            if message.isReadByOthers {
+                Text("✓✓")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Color(red: 0.58, green: 0.77, blue: 0.99))
+                    .accessibilityLabel("Letto")
+            } else {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(metaColor)
+                    .accessibilityLabel("Inviato")
+            }
         case .failed:
             Image(systemName: "exclamationmark.circle.fill")
                 .font(.system(size: 10))

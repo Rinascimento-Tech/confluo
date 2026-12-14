@@ -44,6 +44,7 @@ pub struct SyncBatch {
     pub timelines: HashMap<String, Vec<ChatMessage>>,
     pub prev_batches: HashMap<String, String>,
     pub typing_users: HashMap<String, Vec<String>>,
+    pub read_receipt_events: HashMap<String, Vec<(String, String)>>,
     pub invited_room_ids: Vec<String>,
     pub left_room_ids: Vec<String>,
     pub tagged_room_ids: HashSet<String>,
@@ -1295,7 +1296,7 @@ pub fn parse_sync_response(data: &Value, self_user_id: &str) -> Result<SyncBatch
             }
         }
 
-        // Typing ephemeral events
+        // Typing and read receipt ephemeral events
         if let Some(eph_events) = room_val
             .get("ephemeral")
             .and_then(|ep| ep.get("events"))
@@ -1315,6 +1316,14 @@ pub fn parse_sync_response(data: &Value, self_user_id: &str) -> Result<SyncBatch
                         .collect();
                     batch.typing_users.insert(room_id.clone(), users);
                 }
+            }
+            let read_entries = crate::receipts::extract_read_receipt_entries(eph_events, self_user_id);
+            if !read_entries.is_empty() {
+                batch
+                    .read_receipt_events
+                    .entry(room_id.clone())
+                    .or_default()
+                    .extend(read_entries);
             }
         }
 
@@ -1574,6 +1583,7 @@ fn parse_timeline_events(
             reactions: Vec::new(),
             send_status: SendStatus::Sent,
             is_edited: false,
+            is_read_by_others: false,
             room_id: room_id.to_string(),
             network: None,
         });

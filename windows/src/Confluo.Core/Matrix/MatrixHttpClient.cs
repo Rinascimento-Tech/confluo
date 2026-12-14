@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using Confluo.Core.Models;
+using Confluo.Core.Receipts;
 
 namespace Confluo.Core.Matrix;
 
@@ -882,6 +883,7 @@ public sealed class MatrixHttpClient : IMatrixClient
         var memberNames = new Dictionary<string, string>(StringComparer.Ordinal);
         var memberAvatars = new Dictionary<string, string?>(StringComparer.Ordinal);
         var typingUserIds = new List<string>();
+        var readReceiptEntries = new List<ReadReceiptEntry>();
 
         void InspectStateEvent(JsonElement ev)
         {
@@ -1064,6 +1066,26 @@ public sealed class MatrixHttpClient : IMatrixClient
                         }
                     }
                 }
+                else if (ev.TryGetProperty("type", out var rtEl) && rtEl.GetString() == "m.receipt" &&
+                    ev.TryGetProperty("content", out var receiptContent) &&
+                    receiptContent.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var eventProp in receiptContent.EnumerateObject())
+                    {
+                        if (eventProp.Value.ValueKind == JsonValueKind.Object &&
+                            eventProp.Value.TryGetProperty("m.read", out var mRead) &&
+                            mRead.ValueKind == JsonValueKind.Object)
+                        {
+                            foreach (var readerProp in mRead.EnumerateObject())
+                            {
+                                if (ReadReceiptPolicy.IsExternalReader(readerProp.Name, currentUserId))
+                                {
+                                    readReceiptEntries.Add(new ReadReceiptEntry(eventProp.Name, readerProp.Name));
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -1135,7 +1157,7 @@ public sealed class MatrixHttpClient : IMatrixClient
             JoinedMembersCount: Math.Max(joinedMembersCount, memberList.Count),
             IsWhatsAppStatus: isWhatsAppStatus);
 
-        return new RoomSyncUpdate(summary, enrichedMessages, prevBatch, typingUserIds, hasRoomTags);
+        return new RoomSyncUpdate(summary, enrichedMessages, prevBatch, typingUserIds, hasRoomTags, readReceiptEntries);
     }
 
     private static List<ChatMessage> ParseTimelineEvents(

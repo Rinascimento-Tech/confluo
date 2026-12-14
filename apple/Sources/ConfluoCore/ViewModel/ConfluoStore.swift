@@ -29,6 +29,7 @@ public final class ConfluoStore {
 
     public var messagesByRoom: [String: [ChatMessage]] = [:]
     public var typingUsersByRoom: [String: [String]] = [:]
+    private var readReceiptEntriesByRoom: [String: Set<ReadReceiptEntry>] = [:]
     public var isLoadingHistory: Bool = false
     public var replyingTo: ChatMessage?
     public var editingMessage: ChatMessage?
@@ -477,6 +478,7 @@ public final class ConfluoStore {
         activeRoomId = nil
         messagesByRoom = [:]
         typingUsersByRoom = [:]
+        readReceiptEntriesByRoom = [:]
         prevBatchByRoom = [:]
         reachedHistoryStartRooms = []
         roomTopics = [:]
@@ -569,6 +571,9 @@ public final class ConfluoStore {
             if let activeRoomId, leftSet.contains(activeRoomId) {
                 self.activeRoomId = nil
             }
+            for leftId in leftSet {
+                readReceiptEntriesByRoom.removeValue(forKey: leftId)
+            }
         }
 
         let ownUserId = credentials?.userId ?? ""
@@ -598,6 +603,11 @@ public final class ConfluoStore {
             }
             if let typing = update.typingUserIds {
                 typingUsersByRoom[update.roomId] = typing
+            }
+            if !update.readReceiptEntries.isEmpty {
+                var set = readReceiptEntriesByRoom[update.roomId] ?? []
+                set.formUnion(update.readReceiptEntries)
+                readReceiptEntriesByRoom[update.roomId] = set
             }
 
             // Merge timeline messages
@@ -703,6 +713,7 @@ public final class ConfluoStore {
             if !isBotRoom && network != .matrix && disconnectedNetworks.contains(network) {
                 messagesByRoom.removeValue(forKey: update.roomId)
                 typingUsersByRoom.removeValue(forKey: update.roomId)
+                readReceiptEntriesByRoom.removeValue(forKey: update.roomId)
                 prevBatchByRoom.removeValue(forKey: update.roomId)
                 reachedHistoryStartRooms.remove(update.roomId)
                 roomTopics.removeValue(forKey: update.roomId)
@@ -775,6 +786,7 @@ public final class ConfluoStore {
         )
 
         refreshOwnBridgeGhosts()
+        applyAllReadReceipts()
 
         for net in networksWithOrphanedLogoutChats() {
             disconnectedNetworks.insert(net)
@@ -991,6 +1003,7 @@ public final class ConfluoStore {
             existing.sort { $0.timestampMs < $1.timestampMs }
             messagesByRoom[roomId] = existing
             refreshOwnBridgeGhosts()
+            applyReadReceipts(for: roomId)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -1580,6 +1593,7 @@ public final class ConfluoStore {
         for rid in toRemove {
             messagesByRoom.removeValue(forKey: rid)
             typingUsersByRoom.removeValue(forKey: rid)
+            readReceiptEntriesByRoom.removeValue(forKey: rid)
             prevBatchByRoom.removeValue(forKey: rid)
             reachedHistoryStartRooms.remove(rid)
             roomTopics.removeValue(forKey: rid)
@@ -1734,6 +1748,21 @@ public final class ConfluoStore {
         return counts
             .map { ReactionCount(emoji: $0.key, count: $0.value.0, reactedByMe: $0.value.1) }
             .sorted { $0.count > $1.count }
+    }
+
+    private func applyReadReceipts(for roomId: String) {
+        guard let entries = readReceiptEntriesByRoom[roomId], !entries.isEmpty else { return }
+        let filtered = Set(entries.compactMap { entry in
+            ownBridgeGhostIds.contains(entry.readerUserId) ? nil : entry.eventId
+        })
+        guard !filtered.isEmpty, let messages = messagesByRoom[roomId] else { return }
+        messagesByRoom[roomId] = ReadReceiptPolicy.applyReadReceipts(to: messages, readEventIds: filtered)
+    }
+
+    private func applyAllReadReceipts() {
+        for roomId in readReceiptEntriesByRoom.keys {
+            applyReadReceipts(for: roomId)
+        }
     }
 
     private static func shortLocalpart(_ userId: String) -> String {

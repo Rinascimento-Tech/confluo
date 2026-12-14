@@ -574,6 +574,7 @@ mod tests {
             reactions: vec![],
             send_status: SendStatus::Sent,
             is_edited: false,
+            is_read_by_others: false,
             room_id: "!room:example.com".into(),
             network: Some(BridgeNetwork::WhatsApp),
         }

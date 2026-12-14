@@ -484,8 +484,18 @@ public sealed record ChatMessage(
     BridgeNetwork? Network = null,
     string? Transcription = null,
     bool IsTranscribing = false,
-    string? TranscriptionError = null)
+    string? TranscriptionError = null,
+    bool IsReadByOthers = false)
 {
+    public bool ShowReceiptGlyph => IsOwn;
+
+    public string ReceiptGlyph => SendStatus switch
+    {
+        SendStatus.Sending => "…",
+        SendStatus.Failed => "!",
+        _ => IsReadByOthers ? "✓✓" : "✓",
+    };
+
     public IReadOnlyList<ReactionCount> SafeReactions => Reactions ?? Array.Empty<ReactionCount>();
 
     public bool HasTranscription => !string.IsNullOrWhiteSpace(Transcription);
@@ -617,12 +627,17 @@ public sealed record RoomTimelinePage(
     IReadOnlyList<ChatMessage> Messages,
     string? EndToken);
 
+public sealed record ReadReceiptEntry(
+    string EventId,
+    string ReaderUserId);
+
 public sealed record RoomSyncUpdate(
     ChatRoomSummary Summary,
     IReadOnlyList<ChatMessage> TimelineMessages,
     string? PrevBatchToken,
     IReadOnlyList<string> TypingUserIds,
-    bool HasRoomTags = true);
+    bool HasRoomTags = true,
+    IReadOnlyList<ReadReceiptEntry>? ReadReceiptEntries = null);
 
 public sealed record SyncResult(
     string NextBatch,

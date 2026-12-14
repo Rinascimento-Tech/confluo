@@ -719,8 +719,9 @@ public actor MatrixHTTPClient: MatrixSessionProtocol {
                 }
             }
 
-            // Ephemeral typing
+            // Ephemeral typing & read receipts
             var typingUserIds: [String]?
+            var readReceiptEntries: [ReadReceiptEntry] = []
             if let ephemeral = roomData["ephemeral"] as? [String: Any],
                let events = ephemeral["events"] as? [[String: Any]] {
                 for event in events where (event["type"] as? String) == "m.typing" {
@@ -728,6 +729,10 @@ public actor MatrixHTTPClient: MatrixSessionProtocol {
                         typingUserIds = ids.filter { $0 != ownUserId }
                     }
                 }
+                readReceiptEntries = ReadReceiptPolicy.extractReadReceiptEntries(
+                    from: events,
+                    selfUserId: ownUserId
+                )
             }
 
             // Summary & unread counts
@@ -766,6 +771,7 @@ public actor MatrixHTTPClient: MatrixSessionProtocol {
                     memberDisplayNames: memberDisplayNames,
                     memberAvatarUrls: memberAvatarUrls,
                     typingUserIds: typingUserIds,
+                    readReceiptEntries: readReceiptEntries,
                     timelineMessages: parsedTimeline.messages,
                     reactionEvents: parsedTimeline.reactions,
                     editEvents: parsedTimeline.edits,
