@@ -658,6 +658,7 @@ private fun ConfluoRootContent(
                 contactCallbacks = contactCallbacks,
                 onOpenLinkedRoom = ::navigateToLinkedRoom,
                 onLoadMedia = vm::loadMedia,
+                onLoadImageThumbnail = vm::loadImageThumbnail,
                 onLoadAvatar = vm::loadAvatar,
                 transcriptions = transcriptions,
                 transcribingEventIds = transcribingEventIds,

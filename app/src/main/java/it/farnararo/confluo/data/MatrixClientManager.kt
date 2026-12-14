@@ -362,6 +362,7 @@ class MatrixClientManager(
     private companion object {
         const val ROOM_PAGE_SIZE = 150
         const val MAX_ROOM_PAGES = 10
+        const val ROOM_CACHE_PERSIST_THROTTLE_MS = 3_000L
         val mergeJson = Json { ignoreUnknownKeys = true }
     }
 
@@ -393,11 +394,18 @@ class MatrixClientManager(
     private var hasCompletedInitialRoomRefresh = false
 
     private val rawRooms = mutableListOf<Room>()
+    private val mappedRoomSummaries = java.util.concurrent.ConcurrentHashMap<String, ChatRoomSummary>()
     private val hiddenLeavingRoomIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val optimisticReadTracker = OptimisticReadTracker()
     private val refreshLock = Any()
     private var refreshJob: Job? = null
     private var refreshDirty = false
+    private var fullRoomRemapNeeded = true
+    private val pendingDirtyRoomIds = mutableSetOf<String>()
+    private val cachePersistLock = Any()
+    private var cachePersistJob: Job? = null
+    private var pendingPersistRooms: List<ChatRoomSummary>? = null
+    private var lastCachePersistAtMs: Long = 0L
     private var syncRetryJob: Job? = null
     private var syncRetryCount = 0
 
@@ -636,7 +644,15 @@ class MatrixClientManager(
         synchronized(refreshLock) {
             refreshJob = null
             refreshDirty = false
+            fullRoomRemapNeeded = true
+            pendingDirtyRoomIds.clear()
         }
+        synchronized(cachePersistLock) {
+            cachePersistJob = null
+            pendingPersistRooms = null
+            lastCachePersistAtMs = 0L
+        }
+        mappedRoomSummaries.clear()
         syncRetryJob = null
         syncRetryCount = 0
         autoJoinJob = null
@@ -1001,6 +1017,8 @@ class MatrixClientManager(
     }
 
     private fun applyRoomListUpdates(updates: List<RoomListEntriesUpdate>) {
+        var needsFullRemap = false
+        val touchedRoomIds = mutableSetOf<String>()
         synchronized(rawRooms) {
             logDebug("ConfluoMatrix", "applyRoomListUpdates: updates=${updates.size}, rawBefore=${rawRooms.size}")
             for (update in updates) {
@@ -1010,17 +1028,29 @@ class MatrixClientManager(
                         // ricomparirebbero finché il server non conferma l'uscita.
                         rawRooms.clear()
                         rawRooms.addAll(update.values)
+                        needsFullRemap = true
                     }
-                    is RoomListEntriesUpdate.Append -> rawRooms.addAll(update.values)
-                    is RoomListEntriesUpdate.PushBack -> rawRooms.add(update.value)
-                    is RoomListEntriesUpdate.PushFront -> rawRooms.add(0, update.value)
+                    is RoomListEntriesUpdate.Append -> {
+                        rawRooms.addAll(update.values)
+                        update.values.forEach { r -> runCatching { r.id() }.getOrNull()?.let(touchedRoomIds::add) }
+                    }
+                    is RoomListEntriesUpdate.PushBack -> {
+                        rawRooms.add(update.value)
+                        runCatching { update.value.id() }.getOrNull()?.let(touchedRoomIds::add)
+                    }
+                    is RoomListEntriesUpdate.PushFront -> {
+                        rawRooms.add(0, update.value)
+                        runCatching { update.value.id() }.getOrNull()?.let(touchedRoomIds::add)
+                    }
                     is RoomListEntriesUpdate.Insert -> {
                         val idx = update.index.toInt().coerceIn(0, rawRooms.size)
                         rawRooms.add(idx, update.value)
+                        runCatching { update.value.id() }.getOrNull()?.let(touchedRoomIds::add)
                     }
                     is RoomListEntriesUpdate.Set -> {
                         val idx = update.index.toInt()
                         if (idx in rawRooms.indices) rawRooms[idx] = update.value
+                        runCatching { update.value.id() }.getOrNull()?.let(touchedRoomIds::add)
                     }
                     is RoomListEntriesUpdate.Remove -> {
                         val idx = update.index.toInt()
@@ -1032,7 +1062,10 @@ class MatrixClientManager(
                         val len = update.length.toInt()
                         while (rawRooms.size > len) rawRooms.removeAt(rawRooms.lastIndex)
                     }
-                    is RoomListEntriesUpdate.Clear -> rawRooms.clear()
+                    is RoomListEntriesUpdate.Clear -> {
+                        rawRooms.clear()
+                        needsFullRemap = true
+                    }
                 }
             }
         }
@@ -1050,12 +1083,17 @@ class MatrixClientManager(
                     .onFailure { Log.w("ConfluoMatrix", "addOnePage failed", it) }
             }
         }
-        scheduleRoomRefresh()
+        scheduleRoomRefresh(if (needsFullRemap) null else touchedRoomIds)
     }
 
-    private fun scheduleRoomRefresh() {
+    private fun scheduleRoomRefresh(dirtyRoomIds: Collection<String>? = null) {
         synchronized(refreshLock) {
             refreshDirty = true
+            if (dirtyRoomIds == null) {
+                fullRoomRemapNeeded = true
+            } else {
+                pendingDirtyRoomIds.addAll(dirtyRoomIds)
+            }
             if (refreshJob?.isActive == true) return
             refreshJob = sessionScope.launch {
                 while (true) {
@@ -1066,19 +1104,55 @@ class MatrixClientManager(
                         }
                     }
                     delay(250)
-                    synchronized(refreshLock) {
+                    val (fullRemap, dirtyIds) = synchronized(refreshLock) {
                         refreshDirty = false
+                        val full = fullRoomRemapNeeded
+                        fullRoomRemapNeeded = false
+                        val ids = pendingDirtyRoomIds.toSet()
+                        pendingDirtyRoomIds.clear()
+                        full to ids
                     }
-                    refreshRoomsOnce()
+                    refreshRoomsOnce(fullRemap = fullRemap, dirtyRoomIds = dirtyIds)
                 }
             }
         }
     }
 
-    private suspend fun refreshRoomsOnce() {
+    private fun scheduleRoomCachePersist(gen: Long, rooms: List<ChatRoomSummary>) {
+        synchronized(cachePersistLock) {
+            pendingPersistRooms = rooms
+            if (cachePersistJob?.isActive == true) return
+            val elapsed = System.currentTimeMillis() - lastCachePersistAtMs
+            val waitMs = (ROOM_CACHE_PERSIST_THROTTLE_MS - elapsed).coerceAtLeast(0L)
+            cachePersistJob = sessionScope.launch {
+                if (waitMs > 0L) delay(waitMs)
+                while (true) {
+                    val toSave = synchronized(cachePersistLock) {
+                        val next = pendingPersistRooms
+                        pendingPersistRooms = null
+                        if (next == null) {
+                            cachePersistJob = null
+                            return@launch
+                        }
+                        lastCachePersistAtMs = System.currentTimeMillis()
+                        next
+                    }
+                    if (gen != sessionGeneration.get()) return@launch
+                    roomCacheStore.saveRooms(toSave)
+                    InboxWidgetUpdater.update(context, toSave)
+                    delay(ROOM_CACHE_PERSIST_THROTTLE_MS)
+                }
+            }
+        }
+    }
+
+    private suspend fun refreshRoomsOnce(
+        fullRemap: Boolean = true,
+        dirtyRoomIds: Set<String> = emptySet(),
+    ) {
             val gen = sessionGeneration.get()
             val snapshot = synchronized(rawRooms) { rawRooms.toList() }
-            val joinedRooms = mutableListOf<Room>()
+            val joinedRooms = mutableListOf<Pair<String, Room>>()
             val pendingBridgeInvites = mutableListOf<Pair<Room, BridgeNetwork>>()
             val domain = _homeserverDomain.value
             for (room in snapshot) {
@@ -1100,18 +1174,33 @@ class MatrixClientManager(
                 if (membership != null && membership != Membership.JOINED) {
                     continue
                 }
-                joinedRooms.add(room)
+                joinedRooms.add(roomId to room)
             }
-            refreshOwnBridgeGhostIds(joinedRooms, domain, _currentUserId.value)
-            val summaries = mutableListOf<ChatRoomSummary>()
-            for (room in joinedRooms) {
-                runCatching { mapRoomSummary(room) }
+            val joinedRoomIds = joinedRooms.mapTo(HashSet(joinedRooms.size)) { it.first }
+            if (gen != sessionGeneration.get()) return
+            mappedRoomSummaries.keys.retainAll(joinedRoomIds)
+            if (fullRemap || dirtyRoomIds.isNotEmpty() || mappedRoomSummaries.size < joinedRooms.size) {
+                refreshOwnBridgeGhostIds(joinedRooms.map { it.second }, domain, _currentUserId.value)
+            }
+            val summaries = ArrayList<ChatRoomSummary>(joinedRooms.size)
+            for ((roomId, room) in joinedRooms) {
+                if (gen != sessionGeneration.get()) return
+                val cached = if (!fullRemap && roomId !in dirtyRoomIds) mappedRoomSummaries[roomId] else null
+                if (cached != null) {
+                    summaries.add(cached)
+                    continue
+                }
+                val mapped = runCatching { mapRoomSummary(room) }
                     .onFailure { err ->
                         if (err is kotlinx.coroutines.CancellationException) throw err
                         Log.w("ConfluoMatrix", "mapRoomSummary failed", err)
                     }
                     .getOrNull()
-                    ?.let { summaries.add(it) }
+                if (mapped != null) {
+                    if (gen != sessionGeneration.get()) return
+                    mappedRoomSummaries[roomId] = mapped
+                    summaries.add(mapped)
+                }
             }
             val bots = summaries.count { it.isBridgeBotRoom }
             val lowPrio = summaries.count { it.isLowPriority }
@@ -1142,10 +1231,7 @@ class MatrixClientManager(
             roomsRefreshCount.value = roomsRefreshCount.value + 1
             if (finalSorted != lastPersistedRooms) {
                 lastPersistedRooms = finalSorted
-                roomCacheStore.saveRooms(finalSorted)
-                sessionScope.launch {
-                    if (gen == sessionGeneration.get()) InboxWidgetUpdater.update(context, finalSorted)
-                }
+                scheduleRoomCachePersist(gen, finalSorted)
             }
             updateBridgeStatuses(finalSorted)
             runAutoMergeIfEnabled(finalSorted)
@@ -2474,6 +2560,25 @@ class MatrixClientManager(
         runCatching { client?.getMediaContent(source) }.getOrNull()
     }
 
+    suspend fun loadImageThumbnailBytes(
+        source: MediaSource,
+        maxPx: Int = 1080,
+    ): ByteArray? = withContext(Dispatchers.IO) {
+        val c = client ?: return@withContext null
+        val dim = maxPx.coerceAtLeast(64).toULong()
+        suspend fun tryLoad(block: suspend () -> ByteArray?): ByteArray? = try {
+            block()
+        } catch (err: kotlinx.coroutines.CancellationException) {
+            throw err
+        } catch (_: Throwable) {
+            null
+        }
+        tryLoad { c.getCachedMediaThumbnail(source, dim, dim, false) }
+            ?: tryLoad { c.getMediaThumbnail(source, dim, dim, false) }
+            ?: tryLoad { c.getCachedMediaContent(source) }
+            ?: tryLoad { c.getMediaContent(source) }
+    }
+
     suspend fun loadAvatarBytes(avatarUrl: String?, sizePx: Int = 128): ByteArray? {
         val url = avatarUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         avatarMemoryCache.get(url)?.let { return it }
@@ -2509,12 +2614,14 @@ class MatrixClientManager(
         val sessionRoom = runCatching { roomListService?.room(roomId) }.getOrNull()
             ?: return@withContext null
         val resolvedNetwork = network ?: _rooms.value.firstOrNull { it.id == roomId }?.network
-        val items = mutableListOf<TimelineItem>()
+        val mappedTimeline = IncrementalMappedList<TimelineItem, ChatMessage> { item ->
+            mapTimelineItem(item, roomId, resolvedNetwork)
+        }
         val session = openTimelineSession(sessionRoom, object : TimelineListener {
             override fun onUpdate(diff: List<TimelineDiff>) {
-                synchronized(items) {
-                    applyTimelineDiff(items, diff)
-                    val mapped = items.mapNotNull { mapTimelineItem(it, roomId, resolvedNetwork) }
+                synchronized(mappedTimeline) {
+                    applyTimelineDiffIncremental(mappedTimeline, diff)
+                    val mapped = mappedTimeline.snapshot()
                     mapped.lastOrNull()?.let { last ->
                         val updated = RoomMessagePreview(
                             text = last.body,
@@ -2528,7 +2635,7 @@ class MatrixClientManager(
                             if (currentSummary != null &&
                                 (currentSummary.lastMessage != updated.text || currentSummary.lastTimestampMs != updated.timestampMs)
                             ) {
-                                scheduleRoomRefresh()
+                                scheduleRoomRefresh(listOf(roomId))
                             }
                         }
                     }
@@ -2541,10 +2648,31 @@ class MatrixClientManager(
             sessionScope.launch {
                 runCatching { room.markAsRead(ReceiptType.READ) }
                 runCatching { room.setUnreadFlag(false) }
-                scheduleRoomRefresh()
+                scheduleRoomRefresh(listOf(roomId))
             }
         }
         session
+    }
+
+    private fun applyTimelineDiffIncremental(
+        target: IncrementalMappedList<TimelineItem, ChatMessage>,
+        diffs: List<TimelineDiff>,
+    ) {
+        for (diff in diffs) {
+            when (diff) {
+                is TimelineDiff.Reset -> target.reset(diff.values)
+                is TimelineDiff.Append -> target.append(diff.values)
+                is TimelineDiff.PushBack -> target.pushBack(diff.value)
+                is TimelineDiff.PushFront -> target.pushFront(diff.value)
+                is TimelineDiff.Insert -> target.insert(diff.index.toInt(), diff.value)
+                is TimelineDiff.Set -> target.set(diff.index.toInt(), diff.value)
+                is TimelineDiff.Remove -> target.remove(diff.index.toInt())
+                is TimelineDiff.PopBack -> target.popBack()
+                is TimelineDiff.PopFront -> target.popFront()
+                is TimelineDiff.Truncate -> target.truncate(diff.length.toInt())
+                is TimelineDiff.Clear -> target.clear()
+            }
+        }
     }
 
     private fun applyTimelineDiff(items: MutableList<TimelineItem>, diffs: List<TimelineDiff>) {

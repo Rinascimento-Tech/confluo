@@ -1236,6 +1236,10 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
         manager.loadMediaBytes(source)
     }
 
+    suspend fun loadImageThumbnail(source: MediaSource): ByteArray? = withContext(Dispatchers.IO) {
+        manager.loadImageThumbnailBytes(source)
+    }
+
     suspend fun loadAvatar(avatarUrl: String?): ByteArray? = withContext(Dispatchers.IO) {
         manager.loadAvatarBytes(avatarUrl)
     }
