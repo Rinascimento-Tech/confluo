@@ -762,7 +762,7 @@ bridge:
             (backend / "data" / "synapse").mkdir(parents=True)
             (backend / "data" / "synapse" / "homeserver.yaml").write_text(SAMPLE_HOMESERVER_YAML, encoding="utf-8")
 
-            def run_once(show_password: bool) -> str:
+            def run_once(show_password: bool, generated: bool = False) -> str:
                 buf = io.StringIO()
                 cfg = setup.SetupConfig(
                     domain="pc.tail.ts.net",
@@ -772,6 +772,7 @@ bridge:
                     access_mode="domain",
                     json_events=False,
                     show_password=show_password,
+                    admin_password_generated=generated,
                 )
                 with mock.patch.object(setup, "BACKEND_DIR", backend), \
                         mock.patch.object(setup, "run_cmd"), \
@@ -787,6 +788,10 @@ bridge:
 
             shown_out = run_once(show_password=True)
             self.assertIn("VerySecretAdminPassword!", shown_out)
+
+            generated_out = run_once(show_password=False, generated=True)
+            self.assertIn("VerySecretAdminPassword!", generated_out)
+            self.assertIn("generata", generated_out)
 
 
 if __name__ == "__main__":

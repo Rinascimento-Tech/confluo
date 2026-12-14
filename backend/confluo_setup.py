@@ -102,6 +102,7 @@ class SetupConfig:
     relay_trial_expires: str = ""
     json_events: bool = False
     show_password: bool = False
+    admin_password_generated: bool = False
 
 
 def emit_event(json_events: bool, event_type: str, **payload: object) -> None:
@@ -1247,6 +1248,8 @@ def execute_setup(cfg: SetupConfig) -> None:
     print(f"  Username: {cfg.admin_user}")
     if cfg.show_password:
         print(f"  Password: {cfg.admin_password}")
+    elif cfg.admin_password_generated:
+        print(f"  Password (generata): {cfg.admin_password}  (salvala ora)")
     else:
         print("  Password: (nascosta — usa --show-password per mostrarla)")
     if stt_public_url:
@@ -1625,6 +1628,7 @@ def main(argv: list[str] | None = None) -> int:
             profiles = []
         else:
             profiles = [p.strip().lower() for p in raw_profiles.split(",") if p.strip().lower() in ALL_PROFILES]
+        password_generated = not bool(args.admin_password)
         password = args.admin_password or secrets.token_urlsafe(16)
         cfg = SetupConfig(
             domain=domain,
@@ -1642,6 +1646,7 @@ def main(argv: list[str] | None = None) -> int:
             relay_trial_expires=relay_expires,
             json_events=args.json_events,
             show_password=args.show_password,
+            admin_password_generated=password_generated,
         )
     else:
         cfg = prompt_interactive(detected_ts)

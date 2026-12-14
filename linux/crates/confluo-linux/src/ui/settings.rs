@@ -214,7 +214,7 @@ impl SettingsView {
             gtk4::glib::spawn_future_local(async move {
                 if let Some(Some(existing)) = rx.recv().await {
                     let preview: String = format_recovery_key(&existing).chars().take(14).collect();
-                    if SecretStore::has_plaintext_fallback() {
+                    if SecretStore::has_recovery_key_plaintext_fallback() {
                         status_ref.set_text(&format!(
                             "Attenzione: portachiavi non disponibile, chiave salvata in chiaro (0600) ({preview}…)"
                         ));

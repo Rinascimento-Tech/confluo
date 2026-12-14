@@ -24,9 +24,10 @@ pub enum SecretStorageBackend {
 pub struct SecretStore;
 
 impl SecretStore {
-    pub fn has_plaintext_fallback() -> bool {
-        Self::fallback_path("session.json").map(|p| p.exists()).unwrap_or(false)
-            || Self::fallback_path("recovery.key").map(|p| p.exists()).unwrap_or(false)
+    pub fn has_recovery_key_plaintext_fallback() -> bool {
+        Self::fallback_path("recovery.key")
+            .map(|p| p.exists())
+            .unwrap_or(false)
     }
     fn fallback_dir() -> Result<PathBuf> {
         let base = dirs::data_local_dir()
