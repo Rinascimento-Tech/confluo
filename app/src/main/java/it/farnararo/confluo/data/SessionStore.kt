@@ -97,11 +97,15 @@ object IncognitoPolicy {
     ): Boolean = !isIncognito(settings, roomId, memberRoomIds)
 }
 
-class SessionStore(private val context: Context) {
+class SessionStore(
+    private val context: Context,
+    private val secretCipher: SecretCipher = AndroidKeyStoreSecretCipher(),
+) {
 
     companion object {
         private val KEY_ACCESS_TOKEN = stringPreferencesKey("access_token")
         private val KEY_REFRESH_TOKEN = stringPreferencesKey("refresh_token")
+        private val KEY_STORE_PASSPHRASE = stringPreferencesKey("store_passphrase")
         private val KEY_USER_ID = stringPreferencesKey("user_id")
         private val KEY_DEVICE_ID = stringPreferencesKey("device_id")
         private val KEY_HOMESERVER_URL = stringPreferencesKey("homeserver_url")
@@ -195,18 +199,21 @@ class SessionStore(private val context: Context) {
     }
 
     suspend fun saveSession(session: Session) {
+        val encryptedAccessToken = secretCipher.encrypt(session.accessToken)
+        val encryptedRefreshToken = session.refreshToken?.let { secretCipher.encrypt(it) }
+        val encryptedOauthData = session.oauthData?.let { secretCipher.encrypt(it) }
         context.dataStore.edit { prefs ->
-            prefs[KEY_ACCESS_TOKEN] = session.accessToken
-            if (session.refreshToken != null) {
-                prefs[KEY_REFRESH_TOKEN] = session.refreshToken!!
+            prefs[KEY_ACCESS_TOKEN] = encryptedAccessToken
+            if (encryptedRefreshToken != null) {
+                prefs[KEY_REFRESH_TOKEN] = encryptedRefreshToken
             } else {
                 prefs.remove(KEY_REFRESH_TOKEN)
             }
             prefs[KEY_USER_ID] = session.userId
             prefs[KEY_DEVICE_ID] = session.deviceId
             prefs[KEY_HOMESERVER_URL] = session.homeserverUrl
-            if (session.oauthData != null) {
-                prefs[KEY_OAUTH_DATA] = session.oauthData!!
+            if (encryptedOauthData != null) {
+                prefs[KEY_OAUTH_DATA] = encryptedOauthData
             } else {
                 prefs.remove(KEY_OAUTH_DATA)
             }
@@ -216,7 +223,7 @@ class SessionStore(private val context: Context) {
 
     suspend fun loadSession(): Session? {
         val prefs = context.dataStore.data.first()
-        val accessToken = prefs[KEY_ACCESS_TOKEN] ?: return null
+        val rawAccessToken = prefs[KEY_ACCESS_TOKEN] ?: return null
         val userId = prefs[KEY_USER_ID] ?: return null
         val deviceId = prefs[KEY_DEVICE_ID] ?: return null
         val homeserverUrl = prefs[KEY_HOMESERVER_URL] ?: return null
@@ -224,15 +231,60 @@ class SessionStore(private val context: Context) {
             runCatching { SlidingSyncVersion.valueOf(it) }.getOrNull()
         } ?: SlidingSyncVersion.STABLE
 
-        return Session(
-            accessToken = accessToken,
-            refreshToken = prefs[KEY_REFRESH_TOKEN],
+        val decryptedAccess = runCatching { secretCipher.decrypt(rawAccessToken) }.getOrNull() ?: return null
+        val rawRefresh = prefs[KEY_REFRESH_TOKEN]
+        val decryptedRefresh = if (rawRefresh != null) {
+            runCatching { secretCipher.decrypt(rawRefresh) }.getOrNull() ?: return null
+        } else {
+            null
+        }
+        val rawOauth = prefs[KEY_OAUTH_DATA]
+        val decryptedOauth = if (rawOauth != null) {
+            runCatching { secretCipher.decrypt(rawOauth) }.getOrNull() ?: return null
+        } else {
+            null
+        }
+
+        val session = Session(
+            accessToken = decryptedAccess.value,
+            refreshToken = decryptedRefresh?.value,
             userId = userId,
             deviceId = deviceId,
             homeserverUrl = homeserverUrl,
-            oauthData = prefs[KEY_OAUTH_DATA],
+            oauthData = decryptedOauth?.value,
             slidingSyncVersion = slidingSyncVersion,
         )
+        if (decryptedAccess.needsMigration ||
+            decryptedRefresh?.needsMigration == true ||
+            decryptedOauth?.needsMigration == true
+        ) {
+            runCatching { saveSession(session) }
+        }
+        return session
+    }
+
+    suspend fun loadStorePassphrase(): String? {
+        val raw = context.dataStore.data.first()[KEY_STORE_PASSPHRASE] ?: return null
+        val decrypted = runCatching { secretCipher.decrypt(raw) }.getOrNull() ?: return null
+        if (decrypted.needsMigration) {
+            val reencrypted = secretCipher.encrypt(decrypted.value)
+            context.dataStore.edit { prefs -> prefs[KEY_STORE_PASSPHRASE] = reencrypted }
+        }
+        return decrypted.value
+    }
+
+    suspend fun getOrCreateStorePassphrase(): String {
+        loadStorePassphrase()?.let { return it }
+        return rotateStorePassphrase()
+    }
+
+    suspend fun rotateStorePassphrase(): String {
+        val passphrase = AesGcmSecretCipher.generatePassphrase()
+        val encrypted = secretCipher.encrypt(passphrase)
+        context.dataStore.edit { prefs ->
+            prefs[KEY_STORE_PASSPHRASE] = encrypted
+        }
+        return passphrase
     }
 
     suspend fun clearCredentials() {
@@ -242,6 +294,7 @@ class SessionStore(private val context: Context) {
     private fun MutablePreferences.removeCredentials() {
         remove(KEY_ACCESS_TOKEN)
         remove(KEY_REFRESH_TOKEN)
+        remove(KEY_STORE_PASSPHRASE)
         remove(KEY_USER_ID)
         remove(KEY_DEVICE_ID)
         remove(KEY_HOMESERVER_URL)
