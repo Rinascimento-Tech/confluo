@@ -576,9 +576,15 @@ public sealed partial class MainWindow : Window
                 {
                     Source = MediaSource.CreateFromUri(new Uri(localPath)),
                     AreTransportControlsEnabled = true,
+                    TransportControls = new MediaTransportControls
+                    {
+                        IsPlaybackRateButtonVisible = true,
+                        IsPlaybackRateEnabled = true,
+                        IsCompact = false,
+                    },
                     AutoPlay = true,
                     Width = 520,
-                    Height = msg.Kind == MessageKind.Video ? 320 : 88,
+                    Height = msg.Kind == MessageKind.Video ? 320 : 108,
                 };
 
                 var dialog = new ContentDialog

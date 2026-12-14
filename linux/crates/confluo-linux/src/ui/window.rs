@@ -80,6 +80,7 @@ pub struct MainWindow {
     pending_attachment: Rc<RefCell<Option<PendingAttachment>>>,
     composer_view: gtk4::TextView,
     search_results_list: Rc<RefCell<Option<gtk4::ListBox>>>,
+    active_audio_player: Rc<RefCell<Option<gtk4::MediaFile>>>,
     ctx: AppContext,
 }
 
@@ -521,6 +522,7 @@ impl MainWindow {
             pending_attachment: Rc::new(RefCell::new(None)),
             composer_view: composer_view.clone(),
             search_results_list: Rc::new(RefCell::new(None)),
+            active_audio_player: Rc::new(RefCell::new(None)),
             ctx: ctx.clone(),
         });
 
@@ -1499,6 +1501,9 @@ impl MainWindow {
     }
 
     fn select_room(self: &Rc<Self>, room_id: &str) {
+        if let Some(prev) = self.active_audio_player.borrow_mut().take() {
+            prev.pause();
+        }
         let (should_mark_read, last_event_id, creds) = {
             let mut data = self.ctx.data.lock().unwrap();
             data.selected_room_id = Some(room_id.to_string());
@@ -1898,6 +1903,7 @@ impl MainWindow {
                         let mime = msg.mime_type.clone();
                         let box_ref = media_box.clone();
                         let btn_ref = play_btn.clone();
+                        let active_slot = self.active_audio_player.clone();
                         play_btn.connect_clicked(move |_| {
                             btn_ref.set_sensitive(false);
                             btn_ref.set_label("Download…");
@@ -1908,6 +1914,7 @@ impl MainWindow {
                             let mime_dl = mime.clone();
                             let box_ui = box_ref.clone();
                             let btn_ui = btn_ref.clone();
+                            let active_slot_ui = active_slot.clone();
                             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Result<std::path::PathBuf, String>>();
                             ctx_bg.runtime.spawn(async move {
                                 let res = fetch_or_cached_media(ctx_dl, mxc_dl, fname_dl, mime_dl).await;
@@ -1920,7 +1927,23 @@ impl MainWindow {
                                             while let Some(c) = box_ui.first_child() {
                                                 box_ui.remove(&c);
                                             }
+                                            if let Some(prev) = active_slot_ui.borrow_mut().take() {
+                                                prev.pause();
+                                            }
                                             let media = gtk4::MediaFile::for_filename(&path);
+                                            let slot_notify = active_slot_ui.clone();
+                                            media.connect_playing_notify(move |m| {
+                                                if m.is_playing() {
+                                                    let mut guard = slot_notify.borrow_mut();
+                                                    if let Some(prev) = guard.as_ref() {
+                                                        if prev != m {
+                                                            prev.pause();
+                                                        }
+                                                    }
+                                                    *guard = Some(m.clone());
+                                                }
+                                            });
+                                            *active_slot_ui.borrow_mut() = Some(media.clone());
                                             media.play();
                                             let controls = gtk4::MediaControls::new(Some(&media));
                                             controls.set_size_request(260, -1);
@@ -1935,7 +1958,7 @@ impl MainWindow {
                                         }
                                         Err(err) => {
                                             btn_ui.set_sensitive(true);
-                                            btn_ui.set_label("▶ Ascolta audio");
+                                            btn_ui.set_label("↻ Riprova audio");
                                             ctx_err.emit(UiEvent::ErrorToast(format!("Errore audio: {err}")));
                                         }
                                     }
