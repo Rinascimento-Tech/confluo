@@ -169,6 +169,8 @@ fun ChatScreen(
     onScheduleReminder: (ChatMessage, Long) -> Unit = { _, _ -> },
     onBack: () -> Unit,
     onPaginateBackwards: () -> Unit,
+    isPaginatingHistory: Boolean = false,
+    reachedTimelineStart: Boolean = false,
     /** Returns false when the message was not queued; the callback receives the text of a later failure. */
     onSendMessage: (text: String, onFailed: (String) -> Unit) -> Boolean,
     onSendImage: (Uri) -> Unit,
@@ -337,26 +339,87 @@ fun ChatScreen(
         onErrorShown()
     }
 
-    // Auto-scroll only when the newest message changes (not when older ones are prepended) and
-    // the user is already at the bottom or just sent it. Item 0 is the "load more" button.
+    // Anchor reliably to the latest message on room open (including while initial back-pagination
+    // prepends older messages), preserve viewport position when prepending after the user scrolls up,
+    // and auto-paginate seamlessly as the user approaches the top of loaded history.
     val lastMessage = messages.lastOrNull()
     val lastMessageKey = lastMessage?.let { "${it.roomId}:${it.id}" }
-    val scrollMemo = remember(room?.id) { arrayOfNulls<String>(1) }
-    LaunchedEffect(lastMessageKey) {
-        if (lastMessageKey == null) return@LaunchedEffect
-        val isFirstLoad = scrollMemo[0] == null
-        scrollMemo[0] = lastMessageKey
-        val lastItemIndex = messages.size
-        if (isFirstLoad) {
-            listState.scrollToItem(lastItemIndex)
+    var userScrolledAway by remember(room?.id) { mutableStateOf(false) }
+    var previousLastKey by remember(room?.id) { mutableStateOf<String?>(null) }
+    var previousCount by remember(room?.id) { mutableStateOf(0) }
+
+    val currentMessageCount by rememberUpdatedState(messages.size)
+    val currentIsPaginating by rememberUpdatedState(isPaginatingHistory)
+    val currentReachedStart by rememberUpdatedState(reachedTimelineStart)
+    val currentOnPaginateBackwards by rememberUpdatedState(onPaginateBackwards)
+
+    LaunchedEffect(listState, room?.id) {
+        androidx.compose.runtime.snapshotFlow {
+            Triple(
+                listState.isScrollInProgress,
+                listState.firstVisibleItemIndex,
+                listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0,
+            )
+        }.collect { (inProgress, firstVisible, lastVisible) ->
+            val total = listState.layoutInfo.totalItemsCount
+            val atBottom = total == 0 || lastVisible >= total - 2
+            if (inProgress && !atBottom) {
+                userScrolledAway = true
+            } else if (atBottom && total > 1) {
+                userScrolledAway = false
+            }
+            if (TimelineHistoryPolicy.shouldAutoPaginateOnScroll(
+                    firstVisibleIndex = firstVisible,
+                    totalMessageCount = currentMessageCount,
+                    isPaginating = currentIsPaginating,
+                    reachedTimelineStart = currentReachedStart,
+                    userScrolledUp = userScrolledAway,
+                )
+            ) {
+                currentOnPaginateBackwards()
+            }
+        }
+    }
+
+    LaunchedEffect(room?.id, messages.size, lastMessageKey) {
+        if (messages.isEmpty() || lastMessageKey == null) {
+            previousCount = 0
+            previousLastKey = null
             return@LaunchedEffect
+        }
+        val lastItemIndex = messages.size
+        val lastChanged = previousLastKey != null && previousLastKey != lastMessageKey
+        val prependedDelta = if (!lastChanged && previousCount > 0 && messages.size > previousCount) {
+            messages.size - previousCount
+        } else {
+            0
         }
         val layoutInfo = listState.layoutInfo
         val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-        val nearBottom = lastVisible >= layoutInfo.totalItemsCount - 3
-        if (nearBottom || lastMessage?.isOwn == true) {
-            listState.animateScrollToItem(lastItemIndex)
+        val nearBottom = layoutInfo.totalItemsCount <= 1 || lastVisible >= layoutInfo.totalItemsCount - 3
+        val isInitialAnchorActive = !userScrolledAway && (!lastChanged || previousLastKey == null)
+
+        if (TimelineHistoryPolicy.shouldAnchorToBottomOnUpdate(
+                isInitialAnchorActive = isInitialAnchorActive,
+                lastMessageChanged = lastChanged,
+                nearBottom = nearBottom,
+                isOwnLatest = lastMessage?.isOwn == true,
+            )
+        ) {
+            if (lastChanged && previousLastKey != null) {
+                listState.animateScrollToItem(lastItemIndex)
+            } else {
+                listState.scrollToItem(lastItemIndex)
+            }
+        } else if (prependedDelta > 0) {
+            // Preserve viewport anchor without jumping when older history is prepended.
+            listState.scrollToItem(
+                index = (listState.firstVisibleItemIndex + prependedDelta).coerceAtMost(lastItemIndex),
+                scrollOffset = listState.firstVisibleItemScrollOffset,
+            )
         }
+        previousLastKey = lastMessageKey
+        previousCount = messages.size
     }
 
     fun submitDraft() {
@@ -921,11 +984,31 @@ fun ChatScreen(
             ) {
             item(key = "load_more") {
                 Box(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    TextButton(onClick = onPaginateBackwards) {
-                        Text("Carica messaggi precedenti", color = ConfluoTextSecondary, fontSize = 12.sp)
+                    when {
+                        isPaginatingHistory -> {
+                            CircularProgressIndicator(
+                                color = ConfluoPrimary,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        reachedTimelineStart -> {
+                            Text(
+                                text = "Inizio della conversazione",
+                                color = ConfluoTextSecondary.copy(alpha = 0.65f),
+                                fontSize = 11.sp,
+                            )
+                        }
+                        else -> {
+                            TextButton(onClick = onPaginateBackwards) {
+                                Text("Carica messaggi precedenti", color = ConfluoTextSecondary, fontSize = 12.sp)
+                            }
+                        }
                     }
                 }
             }

@@ -242,26 +242,38 @@ public struct ChatView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 10) {
-                    Button {
-                        Task { await store.loadMoreMessages(for: room.id) }
-                    } label: {
-                        HStack(spacing: 6) {
-                            if store.isLoadingHistory {
-                                ProgressView()
-                                    .controlSize(.mini)
-                                    .tint(ConfluoColors.primaryBright)
+                    if store.reachedHistoryStartRooms.contains(room.id) {
+                        Text("Inizio della conversazione")
+                            .font(.caption2)
+                            .foregroundStyle(ConfluoColors.textSecondary.opacity(0.65))
+                            .padding(.top, 8)
+                    } else {
+                        Button {
+                            Task { await store.loadMoreMessages(for: room.id) }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if store.isLoadingHistory {
+                                    ProgressView()
+                                        .controlSize(.mini)
+                                        .tint(ConfluoColors.primaryBright)
+                                }
+                                Text(store.isLoadingHistory ? "Caricamento..." : "Carica messaggi precedenti")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(ConfluoColors.textSecondary)
                             }
-                            Text(store.isLoadingHistory ? "Caricamento..." : "Carica messaggi precedenti")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(ConfluoColors.textSecondary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .background(ConfluoColors.surfaceElevated, in: Capsule())
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
-                        .background(ConfluoColors.surfaceElevated, in: Capsule())
+                        .buttonStyle(.plain)
+                        .padding(.top, 8)
+                        .disabled(store.isLoadingHistory)
+                        .onAppear {
+                            if !store.isLoadingHistory && messages.count >= 20 {
+                                Task { await store.loadMoreMessages(for: room.id) }
+                            }
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .padding(.top, 8)
-                    .disabled(store.isLoadingHistory)
 
                     ForEach(messages) { message in
                         MessageBubbleRow(
@@ -303,6 +315,7 @@ public struct ChatView: View {
                 .padding(.horizontal, 14)
                 .padding(.bottom, 14)
             }
+            .defaultScrollAnchor(.bottom)
             .onChange(of: messages.last?.id) { _, lastId in
                 guard let lastId else { return }
                 withAnimation(.easeOut(duration: 0.2)) {

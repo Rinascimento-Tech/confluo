@@ -692,6 +692,27 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
         return openMemberIds.mapNotNull { roomsById[it] }
     }
 
+    private val _isPaginatingHistory = MutableStateFlow(false)
+    val isPaginatingHistory: StateFlow<Boolean> = _isPaginatingHistory.asStateFlow()
+
+    private val _reachedTimelineStart = MutableStateFlow(false)
+    val reachedTimelineStart: StateFlow<Boolean> = _reachedTimelineStart.asStateFlow()
+
+    private val reachedStartByRoom = mutableSetOf<String>()
+    private var inFlightPaginationCount = 0
+
+    private fun beginPagination(generation: Long) {
+        if (generation != openGeneration) return
+        inFlightPaginationCount++
+        _isPaginatingHistory.value = true
+    }
+
+    private fun endPagination(generation: Long) {
+        if (generation != openGeneration) return
+        inFlightPaginationCount = (inFlightPaginationCount - 1).coerceAtLeast(0)
+        _isPaginatingHistory.value = inFlightPaginationCount > 0
+    }
+
     /**
      * Opens a timeline session for every id in [memberIds] that is still part of the chat opened
      * with [generation]. Runs on the main thread; stale results are closed instead of being kept.
@@ -718,12 +739,56 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
                 continue
             }
             activeTimelineSessions[memberId] = session
-            if (timelinesByRoom[memberId].isNullOrEmpty()) {
-                withContext(Dispatchers.IO) {
-                    runCatching { session.timeline.paginateBackwards(30u) }
-                }
+            timelineJobs += viewModelScope.launch {
+                ensureInitialHistoryLoaded(generation, memberId, session)
             }
         }
+    }
+
+    private suspend fun ensureInitialHistoryLoaded(
+        generation: Long,
+        memberId: String,
+        session: TimelineSession,
+    ) {
+        // Give the initial SDK listener emission a brief moment to populate cached items.
+        delay(80L)
+        var rounds = 0
+        var hitStart = memberId in reachedStartByRoom
+        while (generation == openGeneration && memberId in openMemberIds) {
+            val visibleCount = timelinesByRoom[memberId]?.size ?: 0
+            if (!TimelineHistoryPolicy.shouldContinueInitialBackPagination(visibleCount, rounds, hitStart)) {
+                break
+            }
+            beginPagination(generation)
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    it.farnararo.confluo.data.runCatchingUnlessCancelled {
+                        session.timeline.paginateBackwards(INITIAL_HISTORY_PAGE_SIZE)
+                    }
+                }
+            } finally {
+                endPagination(generation)
+            }
+            if (result.isFailure) {
+                // Transient error: stop initial loop without marking timeline start as reached.
+                break
+            }
+            hitStart = result.getOrDefault(false)
+            rounds++
+            if (hitStart) {
+                if (generation == openGeneration) {
+                    reachedStartByRoom.add(memberId)
+                    updateReachedTimelineStart()
+                }
+                break
+            }
+            delay(120L)
+        }
+    }
+
+    private fun updateReachedTimelineStart() {
+        val activeIds = openMemberIds
+        _reachedTimelineStart.value = activeIds.isNotEmpty() && activeIds.all { it in reachedStartByRoom }
     }
 
     /** Called by the SDK on its own thread: hop to the main thread before touching any state. */
@@ -808,6 +873,10 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
         activeTimelineSessions.values.forEach { it.close() }
         activeTimelineSessions.clear()
         timelinesByRoom.clear()
+        reachedStartByRoom.clear()
+        inFlightPaginationCount = 0
+        _isPaginatingHistory.value = false
+        _reachedTimelineStart.value = false
         openGroupDefaultRoomId = null
         openMemberIds = emptySet()
         outgoingSelector = null
@@ -820,11 +889,34 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun paginateBackwards() {
-        val sessions = activeTimelineSessions.values.toList()
-        if (sessions.isEmpty()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            sessions.forEach { session ->
-                runCatching { session.timeline.paginateBackwards(30u) }
+        if (_isPaginatingHistory.value) return
+        val generation = openGeneration
+        val targets = activeTimelineSessions.entries
+            .filter { (roomId, _) -> roomId !in reachedStartByRoom }
+            .map { it.key to it.value }
+        if (targets.isEmpty()) {
+            updateReachedTimelineStart()
+            return
+        }
+        beginPagination(generation)
+        timelineJobs += viewModelScope.launch {
+            try {
+                for ((roomId, session) in targets) {
+                    if (generation != openGeneration) return@launch
+                    val hitStart = withContext(Dispatchers.IO) {
+                        it.farnararo.confluo.data.runCatchingUnlessCancelled {
+                            session.timeline.paginateBackwards(INITIAL_HISTORY_PAGE_SIZE)
+                        }.getOrDefault(false)
+                    }
+                    if (hitStart && generation == openGeneration) {
+                        reachedStartByRoom.add(roomId)
+                    }
+                }
+                if (generation == openGeneration) {
+                    updateReachedTimelineStart()
+                }
+            } finally {
+                endPagination(generation)
             }
         }
     }

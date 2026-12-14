@@ -625,6 +625,7 @@ public sealed partial class ConfluoViewModel : ObservableObject, IDisposable
             _roomsById.Remove(leftId);
             _messagesByRoom.Remove(leftId);
             _prevBatchByRoom.Remove(leftId);
+            _reachedHistoryStartRooms.Remove(leftId);
             _typingByRoom.Remove(leftId);
             foreach (var hiddenSet in _hiddenLeavingRoomIdsByNetwork.Values)
             {
@@ -1008,9 +1009,10 @@ public sealed partial class ConfluoViewModel : ObservableObject, IDisposable
             UpdateTypingText(room.Id);
         });
 
-        if (!_messagesByRoom.TryGetValue(room.Id, out var cached) || cached.Count < 15)
+        if ((!_messagesByRoom.TryGetValue(room.Id, out var cached) || cached.Count < InitialHistoryTargetVisible)
+            && !_reachedHistoryStartRooms.Contains(room.Id))
         {
-            await LoadOlderMessagesAsync(cancellationToken);
+            await EnsureInitialHistoryAsync(room.Id, cancellationToken);
         }
 
         if (!isIncognito)
@@ -1032,10 +1034,31 @@ public sealed partial class ConfluoViewModel : ObservableObject, IDisposable
         }
     }
 
+    public const int InitialHistoryTargetVisible = 50;
+    public const int InitialHistoryMaxRounds = 4;
+    private readonly HashSet<string> _reachedHistoryStartRooms = new(StringComparer.Ordinal);
+
+    public async Task EnsureInitialHistoryAsync(string roomId, CancellationToken cancellationToken = default)
+    {
+        for (var round = 0; round < InitialHistoryMaxRounds; round++)
+        {
+            if (ActiveRoom?.Id != roomId || _reachedHistoryStartRooms.Contains(roomId))
+            {
+                break;
+            }
+            var currentCount = _messagesByRoom.TryGetValue(roomId, out var existing) ? existing.Count : 0;
+            if (currentCount >= InitialHistoryTargetVisible)
+            {
+                break;
+            }
+            await LoadOlderMessagesAsync(cancellationToken);
+        }
+    }
+
     public async Task LoadOlderMessagesAsync(CancellationToken cancellationToken = default)
     {
         var room = ActiveRoom;
-        if (room is null || IsLoadingOlderMessages)
+        if (room is null || IsLoadingOlderMessages || _reachedHistoryStartRooms.Contains(room.Id))
         {
             return;
         }
@@ -1044,8 +1067,16 @@ public sealed partial class ConfluoViewModel : ObservableObject, IDisposable
         try
         {
             _prevBatchByRoom.TryGetValue(room.Id, out var fromToken);
-            var page = await _matrixClient.GetRoomMessagesAsync(room.Id, fromToken, 40, cancellationToken);
-            _prevBatchByRoom[room.Id] = page.EndToken;
+            var page = await _matrixClient.GetRoomMessagesAsync(room.Id, fromToken, 50, cancellationToken);
+            if (string.IsNullOrEmpty(page.EndToken) ||
+                string.Equals(page.EndToken, fromToken, StringComparison.Ordinal))
+            {
+                _reachedHistoryStartRooms.Add(room.Id);
+            }
+            else
+            {
+                _prevBatchByRoom[room.Id] = page.EndToken;
+            }
 
             if (!_messagesByRoom.TryGetValue(room.Id, out var list))
             {
@@ -2098,6 +2129,7 @@ public sealed partial class ConfluoViewModel : ObservableObject, IDisposable
                 _roomsById.Remove(rid);
                 _messagesByRoom.Remove(rid);
                 _prevBatchByRoom.Remove(rid);
+                _reachedHistoryStartRooms.Remove(rid);
                 _typingByRoom.Remove(rid);
                 _localMarkedUnread.Remove(rid);
                 _optimisticReadTracker.Clear(rid);
