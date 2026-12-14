@@ -685,6 +685,14 @@ def patch_mautrix_config(
         count=1,
         flags=re.MULTILINE,
     )
+    # Su mautrix-whatsapp usa il nome salvato in rubrica (.FullName) prima del PushName.
+    text = re.sub(
+        r"^([ \t]*displayname_template:\s*['\"]\{\{or )(\.BusinessName\b)",
+        r"\1.FullName \2",
+        text,
+        count=1,
+        flags=re.MULTILINE,
+    )
     # Abilita il backfill iniziale dei messaggi nei bridge Go Mautrix (senza toccare backfill.queue, solo per Beeper).
     text = re.sub(
         r"(^backfill:\r?\n(?:[ \t]+#[^\n]*\r?\n)*[ \t]+enabled:\s*)false\b",

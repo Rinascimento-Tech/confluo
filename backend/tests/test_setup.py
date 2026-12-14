@@ -139,6 +139,7 @@ class TestConfluoSetup(unittest.TestCase):
     def test_patch_mautrix_go_megabridge_config(self) -> None:
         sample = (
             "network:\n"
+            "    displayname_template: '{{or .BusinessName .PushName .Phone .RedactedPhone \"Unknown user\"}} (WA)'\n"
             "    max_member_sync: -1\n"
             "bridge:\n"
             "    permissions:\n"
@@ -184,6 +185,10 @@ class TestConfluoSetup(unittest.TestCase):
         self.assertIn("backfill:\n    # Whether to do backfilling at all.\n    enabled: true", patched)
         self.assertIn("queue:\n        enabled: false", patched)
         self.assertIn("max_member_sync: 25", patched)
+        self.assertIn(
+            'displayname_template: \'{{or .FullName .BusinessName .PushName .Phone .RedactedPhone "Unknown user"}} (WA)\'',
+            patched,
+        )
         # Idempotenza
         patched_again = setup.patch_mautrix_config(
             patched,
