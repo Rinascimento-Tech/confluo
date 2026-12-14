@@ -28,29 +28,35 @@
 
 | Platform | Stack | Highlights | Docs |
 | --- | --- | --- | --- |
-| **Android** (`app/`) | Kotlin 2.2, Jetpack Compose (Material 3), `matrix-rust-sdk` (`26.12.02`), API 26+ | Full E2EE & Recovery Key unlock, Sliding Sync, instant FCM push via Sygnal, Glance home-screen widget, biometric lock, QR pairing, voice note recording & STT, merged chats, reminders & scheduled messages | [Build below](#building--testing) |
-| **Linux** (`linux/`) | Rust, GTK4, Libadwaita, WebKitGTK 6.0, Secret Service (`oo7`) | 3-pane Obsidian Violet UI, `Ctrl+K` search, ephemeral marketplace login WebViews, native desktop notifications, XDG autostart, `.deb` / `.rpm` / `.pkg.tar.zst` / Flatpak packages | [`linux/README.md`](linux/README.md) |
-| **macOS & iOS** (`apple/`) | SwiftUI, `ConfluoCore` Swift Package, Apple Keychain | Adaptive iPhone/iPad UI, 3-pane macOS split view with menu bar extra, keyboard shortcuts (`⌘K`, `⌘N`, `⌘1–4`), drag-and-drop attachments, local & SSH backend provisioning | [`apple/README.md`](apple/README.md) |
-| **Windows** (`windows/`) | WinUI 3, Windows App SDK 1.6, .NET 8, WebView2, DPAPI | 3-pane Fluent shell with Mica backdrop, `Ctrl+K` search, ephemeral WebView2 marketplace logins, native Windows App Notifications, installer packaging | [`windows/README.md`](windows/README.md) |
+| **Android** (`app/`) | Kotlin 2.2, Jetpack Compose (Material 3), `matrix-rust-sdk` (`26.12.02`), API 26+ | Full E2EE & Recovery Key unlock, encrypted session & store at rest, Sliding Sync, grouped FCM push via Sygnal, Glance home-screen widget, biometric lock with notification redaction, QR pairing, merged chats with compact network logos, voice note recording/playback & STT, `@` mentions, read receipts (`✓`/`✓✓`), attachment downloads, inline thumbnails, reminders & scheduled messages | [Build below](#building--testing) |
+| **Linux** (`linux/`) | Rust, GTK4, Libadwaita, WebKitGTK 6.0, Secret Service (`oo7`) | 3-pane Obsidian Violet UI, merged chats synced via Matrix account data, Email (IMAP/SMTP) bridge support, `Ctrl+K` search, `@` mentions, read receipts (`✓`/`✓✓`), seekable voice playback (`1x`/`1.5x`/`2x`), attachment downloads, ephemeral marketplace login WebViews, native notifications with storm protection, XDG autostart, AUR / `.deb` / `.rpm` / `.pkg.tar.zst` / Flatpak packages | [`linux/README.md`](linux/README.md) |
+| **macOS & iOS** (`apple/`) | SwiftUI, `ConfluoCore` Swift Package, Apple Keychain | Adaptive iPhone/iPad UI, 3-pane macOS split view with menu bar extra, Email (IMAP/SMTP) bridge support, keyboard shortcuts (`⌘K`, `⌘N`, `⌘1–4`), `@` mentions, read receipts (`✓`/`✓✓`), seekable voice playback (`1x`/`1.5x`/`2x`), drag-and-drop & downloadable attachments, notification storm protection, local & SSH backend provisioning | [`apple/README.md`](apple/README.md) |
+| **Windows** (`windows/`) | WinUI 3, Windows App SDK 1.6, .NET 8, WebView2, DPAPI | 3-pane Fluent shell with Mica backdrop, Email (IMAP/SMTP) bridge support, `Ctrl+K` search, `@` mentions, read receipts (`✓`/`✓✓`), seekable voice playback (`1x`/`1.5x`/`2x`), attachment downloads, ephemeral WebView2 marketplace logins, native Windows App Notifications with storm protection, installer packaging | [`windows/README.md`](windows/README.md) |
 
 ## Key Features
 
-- **Unified Multi-Network Inbox**: Aggregate all conversations in one place with `Inbox`, `Unread`, and `Archive` tabs, network filter chips, instant room/message search, and pin/archive/mark-unread actions (plus merged multi-network chats on Android).
-- **Automatic Network & Bridge Detection**: Identifies bridged chats by ghost users, bot localparts, and room metadata (`BridgeNetworkDetector`), keeping bridge management bots separated from your main inbox.
-- **Bridge Hub & Guided Provisioning**: Categorized directory (`Messaging`, `Social`, `Marketplace`, `AI Assistants`) with quick-command chips (`help`, `login`, `login-qr`, `list-logins`, `ping`), ephemeral in-app login WebViews for marketplace portals, and guided backend setup directly from desktop clients.
+- **Unified Multi-Network Inbox**:
+  - Aggregate all conversations in one place with `Inbox`, `Unread`, and `Archive` tabs, network filter chips, instant room/message search, and pin/archive/mark-unread actions.
+  - **Merged Multi-Network Chats** (Android & Linux): Combine separate conversations with the same person across networks into a single unified thread with compact network logos, synced across devices via Matrix account data (`it.farnararo.confluo.merged_chats`).
+  - Deep initial timeline loading anchored on the latest message, with smooth incremental diffs and backwards pagination.
+- **Automatic Network & Bridge Detection**: Identifies bridged chats by ghost users, bot localparts, and room metadata (`BridgeNetworkDetector`), verified against canonical cross-platform fixtures (`shared/test-fixtures/bridge_detection.json`) so all four clients classify networks and bridge management bots consistently.
+- **Bridge Hub & Guided Provisioning**: Categorized directory (`Messaging`, `Social`, `Marketplace`, `AI Assistants`) with quick-command chips (`help`, `login`, `login-qr`, `list-logins`, `ping`), ephemeral in-app login WebViews for marketplace portals, Email (IMAP/SMTP) support across all clients, and guided local or SSH backend setup directly from desktop clients.
 - **Rich Messaging, Media & Productivity**:
-  - Markdown messages, quoted replies, message editing, redaction (delete), emoji reactions, typing indicators, read receipts, and backwards timeline pagination.
-  - Image/file uploads, in-app voice note recording (Android), and optional self-hosted **voice-note transcription (STT)** (`backend/stt/`).
-  - Message reminders and scheduled sending on Android.
+  - Markdown messages, **native `@` mentions** (`m.mentions` + `matrix.to` HTML pills with member autocomplete across all clients), quoted replies, message editing, redaction (delete), emoji reactions, typing indicators, and **message read receipts (`✓` / `✓✓`)** across all clients.
+  - **Attachment downloads & save-as** across all clients, inline media thumbnails, **voice message playback** (seekable progress bar, pause/resume, `1x` / `1.5x` / `2x` speed, single active player) across all clients, in-app voice note recording (Android), and optional self-hosted **voice-note transcription (STT)** (`backend/stt/`).
+  - Reliable message reminders and scheduled sending on Android.
 - **AI Assistant Channels**: First-class Matrix chat threads for Claude Duet, ChatGPT, Grok Bot, and Muse via `backend/ai-bot/`.
-- **End-to-End Encryption & Recovery**: Cross-signing and key backup status with one-step **Recovery Key** unlock on Android (`matrix-rust-sdk`).
-- **Instant Push Notifications**: Zero-config FCM push through a stateless Sygnal Matrix push gateway (`event_id_only`, never message content), with a 15-minute `WorkManager` fallback on Android.
+- **Security, Encryption & Privacy**:
+  - Full End-to-End Encryption, cross-signing, and one-step **Recovery Key** unlock on Android (`matrix-rust-sdk`).
+  - Encrypted session tokens & local SDK store at rest on Android; OS keyring storage on desktop (Secret Service `oo7`, Apple Keychain, Windows DPAPI).
+  - Biometric app lock with automatic notification preview redaction on Android; automatic sign-out on revoked access tokens across desktop clients; origin-restricted marketplace login WebViews.
+- **Smart Notifications**: Zero-config FCM push through a stateless Sygnal Matrix push gateway (`event_id_only`, never message content) with grouped per-conversation notifications and a 15-minute `WorkManager` fallback on Android; native desktop notifications with initial-sync storm protection on Linux, macOS, and Windows.
 
 ## Supported Networks & Channels
 
 | Category | Networks |
 | --- | --- |
-| **Messaging** | WhatsApp, Messenger, Telegram, Signal, Google Messages (SMS/RCS), Google Chat, Google Voice, Discord, Slack, LINE, Viber, WeChat, GroupMe, Email (IMAP/SMTP, currently Android + `custom-bridge`), Matrix |
+| **Messaging** | WhatsApp, Messenger, Telegram, Signal, Google Messages (SMS/RCS), Google Chat, Google Voice, Discord, Slack, LINE, Viber, WeChat, GroupMe, Email (IMAP/SMTP via `custom-bridge`), Matrix |
 | **Social** | Instagram, LinkedIn, X (Twitter), Reddit, Tumblr, Snapchat |
 | **Marketplace** (`custom-bridge`) | Subito.it, Vinted, eBay, Airbnb, Wallapop |
 | **AI Assistants** (`ai-bot`) | Claude Duet, ChatGPT, Grok Bot, Muse |
@@ -94,6 +100,7 @@ confluo/
 ├── linux/                   # Linux desktop client (Rust, GTK4, Libadwaita, WebKitGTK 6.0)
 ├── apple/                   # macOS & iOS clients (SwiftUI, ConfluoCore Swift Package)
 ├── windows/                 # Windows desktop client (WinUI 3, .NET 8, Confluo.Core)
+├── shared/                  # Cross-platform canonical test fixtures (bridge detection)
 ├── backend/
 │   ├── confluo_setup.py     # Guided backend installer (setup.sh / setup.bat)
 │   ├── docker-compose.yml   # Synapse, PostgreSQL, Mautrix bridges & optional profiles
