@@ -65,12 +65,14 @@ pub struct MainWindow {
     chat_e2ee_badge: gtk4::Label,
     chat_incognito_badge: gtk4::Label,
     chat_mark_read_btn: gtk4::Button,
+    chat_merge_btn: gtk4::Button,
     chat_net_pill_box: gtk4::Box,
     chat_avatar_box: gtk4::Box,
     messages_box: gtk4::Box,
     messages_scroll: gtk4::ScrolledWindow,
     chat_stack: gtk4::Stack,
     bot_commands_bar: gtk4::Box,
+    outgoing_network_bar: gtk4::Box,
     context_banner: gtk4::Box,
     context_banner_label: gtk4::Label,
     attachment_banner: gtk4::Box,
@@ -352,6 +354,12 @@ impl MainWindow {
         chat_mark_read_btn.set_visible(false);
         chat_header.pack_end(&chat_mark_read_btn);
 
+        let chat_merge_btn = gtk4::Button::with_label("Unisci");
+        chat_merge_btn.add_css_class("flat");
+        chat_merge_btn.set_tooltip_text(Some("Unisci o gestisci chat unificata"));
+        chat_merge_btn.set_visible(false);
+        chat_header.pack_end(&chat_merge_btn);
+
         let load_more_btn = gtk4::Button::from_icon_name("go-up-symbolic");
         load_more_btn.set_tooltip_text(Some("Carica messaggi precedenti"));
         load_more_btn.add_css_class("flat");
@@ -423,6 +431,12 @@ impl MainWindow {
         attachment_banner.append(&attachment_info_box);
         attachment_banner.append(&cancel_attachment_btn);
         chat_content_box.append(&attachment_banner);
+
+        // Outgoing network switcher bar for merged chats
+        let outgoing_network_bar = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+        outgoing_network_bar.set_margin_top(6);
+        outgoing_network_bar.set_visible(false);
+        chat_content_box.append(&outgoing_network_bar);
 
         // Floating composer shell
         let composer_shell = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
@@ -507,12 +521,14 @@ impl MainWindow {
             chat_e2ee_badge,
             chat_incognito_badge,
             chat_mark_read_btn,
+            chat_merge_btn,
             chat_net_pill_box,
             chat_avatar_box,
             messages_box,
             messages_scroll,
             chat_stack,
             bot_commands_bar: bot_commands_bar.clone(),
+            outgoing_network_bar: outgoing_network_bar.clone(),
             context_banner: context_banner.clone(),
             context_banner_label,
             attachment_banner: attachment_banner.clone(),
@@ -555,6 +571,12 @@ impl MainWindow {
             let mw_ref = mw.clone();
             mw.chat_mark_read_btn.connect_clicked(move |_| {
                 mw_ref.mark_active_room_read_explicitly();
+            });
+        }
+        {
+            let mw_ref = mw.clone();
+            mw.chat_merge_btn.connect_clicked(move |_| {
+                mw_ref.open_merge_dialog();
             });
         }
         {
@@ -849,7 +871,7 @@ impl MainWindow {
             } => {
                 let (was_active, old_upper, old_value, was_at_bottom) = {
                     let data = self.ctx.data.lock().unwrap();
-                    let active = data.selected_room_id.as_deref() == Some(room_id.as_str());
+                    let active = data.is_room_in_active_selection(&room_id);
                     let adj = self.messages_scroll.vadjustment();
                     let upper = adj.upper();
                     let page = adj.page_size();
@@ -966,6 +988,9 @@ impl MainWindow {
                     data.bridge_sync_started.clear();
                     data.bridge_last_room_at.clear();
                     data.selected_room_id = None;
+                    data.active_outgoing_room_id = None;
+                    data.merged_chats = Default::default();
+                    let _ = std::fs::remove_file(crate::state::AppData::merged_chats_path());
                     data.composer_mode = ComposerMode::Normal;
                     data.sync_status = SyncStatus::Disconnected;
                 }
@@ -1218,7 +1243,7 @@ impl MainWindow {
 
         let (rooms, selected_id, networks, active_filter) = {
             let mut data = self.ctx.data.lock().unwrap();
-            let all: Vec<ChatRoomSummary> = data.rooms.values().cloned().collect();
+            let all: Vec<ChatRoomSummary> = data.inbox_entries();
             let networks = active_networks(&all);
             if let Some(selected_net) = data.active_network_filter {
                 if !networks.contains(&selected_net) {
@@ -1396,39 +1421,53 @@ impl MainWindow {
             let pop = popover.clone();
             unread_btn.connect_clicked(move |_| {
                 pop.popdown();
-                let (marked_read, last_ev, creds) = {
+                let (marked_read, targets, creds) = {
                     let mut data = mw.ctx.data.lock().unwrap();
-                    let was_unread = data
-                        .rooms
-                        .get(&rid)
-                        .map(|r| r.unread_count > 0 || r.is_marked_unread)
-                        .unwrap_or(false);
+                    let member_ids = data.member_room_ids_for_selection(&rid);
+                    let was_unread = member_ids.iter().any(|mid| {
+                        data.rooms
+                            .get(mid)
+                            .map(|r| r.unread_count > 0 || r.is_marked_unread)
+                            .unwrap_or(false)
+                    });
                     if was_unread {
-                        data.mark_room_read_optimistically(&rid);
-                        let last_ev = data
-                            .timelines
-                            .get(&rid)
-                            .and_then(|msgs| msgs.last())
-                            .and_then(|m| m.event_id.clone());
-                        (true, last_ev, data.credentials.clone())
-                    } else {
-                        data.optimistic_reads.clear(&rid);
-                        if let Some(r) = data.rooms.get_mut(&rid) {
-                            r.is_marked_unread = true;
+                        let mut targets = Vec::new();
+                        for mid in &member_ids {
+                            data.mark_room_read_optimistically(mid);
+                            let last_ev = data
+                                .timelines
+                                .get(mid)
+                                .and_then(|msgs| msgs.last())
+                                .and_then(|m| m.event_id.clone());
+                            targets.push((mid.clone(), last_ev));
                         }
-                        (false, None, None)
+                        (true, targets, data.credentials.clone())
+                    } else {
+                        for mid in &member_ids {
+                            data.optimistic_reads.clear(mid);
+                            if let Some(r) = data.rooms.get_mut(mid) {
+                                r.is_marked_unread = true;
+                            }
+                        }
+                        (false, Vec::new(), None)
                     }
                 };
                 if marked_read {
                     if let Some(app) = mw.window.application() {
-                        app.withdraw_notification(&rid);
+                        for (mid, _) in &targets {
+                            app.withdraw_notification(mid);
+                        }
                     }
-                    if let (Some(creds), Some(ev_id)) = (creds, last_ev) {
-                        let ctx = mw.ctx.clone();
-                        let rid_bg = rid.clone();
-                        ctx.runtime.spawn(async move {
-                            let _ = ctx.matrix.send_read_receipt(&creds, &rid_bg, &ev_id).await;
-                        });
+                    if let Some(creds) = creds {
+                        for (mid, ev_opt) in targets {
+                            if let Some(ev_id) = ev_opt {
+                                let ctx = mw.ctx.clone();
+                                let creds_bg = creds.clone();
+                                ctx.runtime.spawn(async move {
+                                    let _ = ctx.matrix.send_read_receipt(&creds_bg, &mid, &ev_id).await;
+                                });
+                            }
+                        }
                     }
                 }
                 mw.render_room_list();
@@ -1437,9 +1476,10 @@ impl MainWindow {
 
         let (is_incognito_global, is_incognito_room) = {
             let data = self.ctx.data.lock().unwrap();
+            let member_ids = data.member_room_ids_for_selection(&room.id);
             (
                 data.settings.incognito_global,
-                data.settings.is_room_incognito(&room.id),
+                member_ids.iter().any(|mid| data.settings.is_room_incognito(mid)),
             )
         };
         let incognito_btn = gtk4::Button::with_label(if is_incognito_global {
@@ -1460,7 +1500,15 @@ impl MainWindow {
                 pop.popdown();
                 {
                     let mut data = mw.ctx.data.lock().unwrap();
-                    data.settings.toggle_room_incognito(&rid);
+                    let member_ids = data.member_room_ids_for_selection(&rid);
+                    let currently_incognito = member_ids
+                        .iter()
+                        .any(|mid| data.settings.is_room_incognito(mid));
+                    for mid in member_ids {
+                        if currently_incognito == data.settings.is_room_incognito(&mid) {
+                            data.settings.toggle_room_incognito(&mid);
+                        }
+                    }
                     let _ = data.settings.save();
                 }
                 mw.render_room_list();
@@ -1478,27 +1526,36 @@ impl MainWindow {
     }
 
     fn toggle_room_tag(self: &Rc<Self>, room_id: &str, tag: &str, enabled: bool) {
-        let creds = {
+        let (member_ids, creds) = {
             let mut data = self.ctx.data.lock().unwrap();
-            if let Some(r) = data.rooms.get_mut(room_id) {
-                if tag == "m.favourite" {
-                    r.is_pinned = enabled;
-                } else if tag == "m.lowpriority" {
-                    r.is_low_priority = enabled;
+            let member_ids = data.member_room_ids_for_selection(room_id);
+            for mid in &member_ids {
+                if let Some(r) = data.rooms.get_mut(mid) {
+                    if tag == "m.favourite" {
+                        r.is_pinned = enabled;
+                    } else if tag == "m.lowpriority" {
+                        r.is_low_priority = enabled;
+                    }
                 }
             }
-            data.credentials.clone()
+            (member_ids, data.credentials.clone())
         };
         self.render_room_list();
         if let Some(creds) = creds {
-            let ctx_bg = self.ctx.clone();
-            let rid = room_id.to_string();
-            let tag = tag.to_string();
-            self.ctx.runtime.spawn(async move {
-                if let Err(err) = ctx_bg.matrix.set_room_tag(&creds, &rid, &tag, enabled).await {
-                    ctx_bg.emit(UiEvent::ErrorToast(format!("Errore tag stanza: {err}")));
-                }
-            });
+            for mid in member_ids {
+                let ctx_bg = self.ctx.clone();
+                let creds_bg = creds.clone();
+                let tag_bg = tag.to_string();
+                self.ctx.runtime.spawn(async move {
+                    if let Err(err) = ctx_bg
+                        .matrix
+                        .set_room_tag(&creds_bg, &mid, &tag_bg, enabled)
+                        .await
+                    {
+                        ctx_bg.emit(UiEvent::ErrorToast(format!("Errore tag stanza: {err}")));
+                    }
+                });
+            }
         }
     }
 
@@ -1506,68 +1563,88 @@ impl MainWindow {
         if let Some(prev) = self.active_audio_player.borrow_mut().take() {
             prev.pause();
         }
-        let (should_mark_read, last_event_id, creds) = {
+        let (member_ids, read_targets, creds) = {
             let mut data = self.ctx.data.lock().unwrap();
             data.selected_room_id = Some(room_id.to_string());
+            data.active_outgoing_room_id = data.resolve_outgoing_room_for_selection(room_id, true);
             data.composer_mode = ComposerMode::Normal;
-            let should_read = data.settings.should_send_auto_read_receipt(room_id);
-            if should_read {
-                data.mark_room_read_optimistically(room_id);
+            let member_ids = data.member_room_ids_for_selection(room_id);
+            let mut read_targets: Vec<(String, Option<String>)> = Vec::new();
+            for mid in &member_ids {
+                if data.settings.should_send_auto_read_receipt(mid) {
+                    data.mark_room_read_optimistically(mid);
+                    let last_ev = data
+                        .timelines
+                        .get(mid)
+                        .and_then(|msgs| msgs.last())
+                        .and_then(|m| m.event_id.clone());
+                    read_targets.push((mid.clone(), last_ev));
+                }
             }
-            let last_ev = data
-                .timelines
-                .get(room_id)
-                .and_then(|msgs| msgs.last())
-                .and_then(|m| m.event_id.clone());
-            (should_read, last_ev, data.credentials.clone())
+            (member_ids, read_targets, data.credentials.clone())
         };
         self.clear_pending_attachment();
 
-        if should_mark_read {
-            if let Some(app) = self.window.application() {
-                app.withdraw_notification(room_id);
+        if let Some(app) = self.window.application() {
+            for (mid, _) in &read_targets {
+                app.withdraw_notification(mid);
             }
         }
         self.context_banner.set_visible(false);
         self.render_room_list();
         self.render_active_chat();
-        self.ensure_initial_history_for_room(room_id);
+        for mid in &member_ids {
+            self.ensure_initial_history_for_room(mid);
+        }
 
-        if should_mark_read {
-            if let (Some(creds), Some(ev_id)) = (creds, last_event_id) {
-                let ctx = self.ctx.clone();
-                let rid = room_id.to_string();
-                ctx.runtime.spawn(async move {
-                    let _ = ctx.matrix.send_read_receipt(&creds, &rid, &ev_id).await;
-                });
+        if let Some(creds) = creds {
+            for (mid, ev_opt) in read_targets {
+                if let Some(ev_id) = ev_opt {
+                    let ctx = self.ctx.clone();
+                    let creds_bg = creds.clone();
+                    ctx.runtime.spawn(async move {
+                        let _ = ctx.matrix.send_read_receipt(&creds_bg, &mid, &ev_id).await;
+                    });
+                }
             }
         }
     }
 
     fn mark_active_room_read_explicitly(self: &Rc<Self>) {
-        let (room_id_opt, last_ev, creds) = {
+        let (targets, creds) = {
             let mut data = self.ctx.data.lock().unwrap();
             let Some(rid) = data.selected_room_id.clone() else {
                 return;
             };
-            data.mark_room_read_optimistically(&rid);
-            let last_ev = data
-                .timelines
-                .get(&rid)
-                .and_then(|msgs| msgs.last())
-                .and_then(|m| m.event_id.clone());
-            (Some(rid), last_ev, data.credentials.clone())
-        };
-        if let Some(rid) = room_id_opt {
-            if let Some(app) = self.window.application() {
-                app.withdraw_notification(&rid);
+            let member_ids = data.member_room_ids_for_selection(&rid);
+            let mut targets = Vec::new();
+            for mid in member_ids {
+                data.mark_room_read_optimistically(&mid);
+                let last_ev = data
+                    .timelines
+                    .get(&mid)
+                    .and_then(|msgs| msgs.last())
+                    .and_then(|m| m.event_id.clone());
+                targets.push((mid, last_ev));
             }
-            if let (Some(creds), Some(ev_id)) = (creds, last_ev) {
-                let ctx = self.ctx.clone();
-                let rid_bg = rid.clone();
-                ctx.runtime.spawn(async move {
-                    let _ = ctx.matrix.send_read_receipt(&creds, &rid_bg, &ev_id).await;
-                });
+            (targets, data.credentials.clone())
+        };
+        if !targets.is_empty() {
+            if let Some(app) = self.window.application() {
+                for (mid, _) in &targets {
+                    app.withdraw_notification(mid);
+                }
+            }
+            if let Some(creds) = creds {
+                for (mid, ev_opt) in targets {
+                    if let Some(ev_id) = ev_opt {
+                        let ctx = self.ctx.clone();
+                        let creds_bg = creds.clone();
+                        ctx.runtime.spawn(async move {
+                            let _ = ctx.matrix.send_read_receipt(&creds_bg, &mid, &ev_id).await;
+                        });
+                    }
+                }
             }
             self.render_room_list();
             self.render_active_chat();
@@ -1579,17 +1656,42 @@ impl MainWindow {
     }
 
     fn render_active_chat_with_scroll(self: &Rc<Self>, scroll_to_bottom: bool) {
-        let (room_opt, messages, typing, is_incognito) = {
-            let data = self.ctx.data.lock().unwrap();
-            let Some(ref rid) = data.selected_room_id else {
+        let (room_opt, messages, typing, is_incognito, member_rooms, outgoing_id) = {
+            let mut data = self.ctx.data.lock().unwrap();
+            let Some(rid) = data.selected_room_id.clone() else {
                 self.chat_stack.set_visible_child_name("empty");
                 return;
             };
-            let room = data.rooms.get(rid).cloned();
-            let msgs = data.timelines.get(rid).cloned().unwrap_or_default();
-            let typing = data.typing_users.get(rid).cloned().unwrap_or_default();
-            let is_incognito = data.settings.is_room_incognito(rid);
-            (room, msgs, typing, is_incognito)
+            let room = data
+                .inbox_entries()
+                .into_iter()
+                .find(|r| r.id == rid)
+                .or_else(|| data.rooms.get(&rid).cloned());
+            let msgs = data.messages_for_selection(&rid);
+            let member_ids = data.member_room_ids_for_selection(&rid);
+            let member_rooms: Vec<ChatRoomSummary> = member_ids
+                .iter()
+                .filter_map(|id| data.rooms.get(id).cloned())
+                .collect();
+            let typing: Vec<String> = member_ids
+                .iter()
+                .flat_map(|id| data.typing_users.get(id).cloned().unwrap_or_default())
+                .collect();
+            let is_incognito = member_ids.iter().any(|id| data.settings.is_room_incognito(id));
+            if confluo_core::merged_chats::is_merged_room_id(&rid) {
+                let current_valid = data
+                    .active_outgoing_room_id
+                    .as_deref()
+                    .is_some_and(|cur| member_ids.iter().any(|m| m == cur));
+                if !current_valid {
+                    data.active_outgoing_room_id =
+                        data.resolve_outgoing_room_for_selection(&rid, true);
+                }
+            } else {
+                data.active_outgoing_room_id = Some(rid.clone());
+            }
+            let outgoing_id = data.active_outgoing_room_id.clone();
+            (room, msgs, typing, is_incognito, member_rooms, outgoing_id)
         };
 
         let Some(room) = room_opt else {
@@ -1597,13 +1699,47 @@ impl MainWindow {
             return;
         };
 
+        let is_merged = room.merged_group_id.is_some();
         self.chat_stack.set_visible_child_name("chat");
         self.chat_room_title.set_text(&room.display_name);
         self.chat_e2ee_badge.set_visible(room.is_encrypted);
         self.chat_incognito_badge.set_visible(is_incognito);
         self.chat_mark_read_btn
             .set_visible(is_incognito && (room.unread_count > 0 || room.is_marked_unread));
+        self.chat_merge_btn.set_visible(
+            !room.is_bridge_bot_room && (is_merged || room.network != BridgeNetwork::Email),
+        );
+        self.chat_merge_btn
+            .set_label(if is_merged { "Gestisci unione" } else { "Unisci" });
         self.bot_commands_bar.set_visible(room.is_bridge_bot_room);
+
+        while let Some(child) = self.outgoing_network_bar.first_child() {
+            self.outgoing_network_bar.remove(&child);
+        }
+        if is_merged && member_rooms.len() >= 2 {
+            let lbl = gtk4::Label::new(Some("Invia su:"));
+            lbl.add_css_class("confluo-caption");
+            self.outgoing_network_bar.append(&lbl);
+            for member in &member_rooms {
+                let is_active = outgoing_id.as_deref() == Some(member.id.as_str());
+                let btn = gtk4::Button::with_label(member.network.display_name());
+                btn.add_css_class("confluo-cmd-chip");
+                if is_active {
+                    btn.add_css_class("suggested-action");
+                }
+                let mw_ref = self.clone();
+                let target_id = member.id.clone();
+                btn.connect_clicked(move |_| {
+                    mw_ref.ctx.data.lock().unwrap().active_outgoing_room_id =
+                        Some(target_id.clone());
+                    mw_ref.render_active_chat_with_scroll(false);
+                });
+                self.outgoing_network_bar.append(&btn);
+            }
+            self.outgoing_network_bar.set_visible(true);
+        } else {
+            self.outgoing_network_bar.set_visible(false);
+        }
 
         let sub_text = if !typing.is_empty() {
             if typing.len() == 1 {
@@ -2179,6 +2315,22 @@ impl MainWindow {
 
         let meta_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
         meta_row.set_halign(gtk4::Align::End);
+        if let Some(net) = msg.network {
+            let is_merged_sel = self
+                .ctx
+                .data
+                .lock()
+                .unwrap()
+                .selected_room_id
+                .as_deref()
+                .is_some_and(confluo_core::merged_chats::is_merged_room_id);
+            if is_merged_sel {
+                let net_lbl = gtk4::Label::new(Some(net.short_label()));
+                net_lbl.add_css_class("confluo-caption");
+                net_lbl.set_tooltip_text(Some(net.display_name()));
+                meta_row.append(&net_lbl);
+            }
+        }
         let mut meta_txt = format_timestamp_ms(msg.timestamp_ms);
         if msg.is_edited {
             meta_txt.push_str(" • modificato");
@@ -2376,10 +2528,12 @@ impl MainWindow {
             let eid = event_id.clone();
             let sender = msg.sender_name.clone();
             let preview = msg.body.clone();
+            let msg_room_id = msg.room_id.clone();
             let pop = popover.clone();
             reply_btn.connect_clicked(move |_| {
                 pop.popdown();
                 mw.set_composer_mode(ComposerMode::Reply {
+                    room_id: msg_room_id.clone(),
                     event_id: eid.clone(),
                     sender: sender.clone(),
                     preview: preview.clone(),
@@ -2395,10 +2549,12 @@ impl MainWindow {
             let mw = self.clone();
             let eid = event_id.clone();
             let orig = msg.body.clone();
+            let msg_room_id = msg.room_id.clone();
             let pop = popover.clone();
             edit_btn.connect_clicked(move |_| {
                 pop.popdown();
                 mw.set_composer_mode(ComposerMode::Edit {
+                    room_id: msg_room_id.clone(),
                     event_id: eid.clone(),
                     original_body: orig.clone(),
                 });
@@ -2533,7 +2689,14 @@ impl MainWindow {
         let (creds, room_id, mode, mention_candidates) = {
             let mut data = self.ctx.data.lock().unwrap();
             let mode = std::mem::replace(&mut data.composer_mode, ComposerMode::Normal);
-            let rid = data.selected_room_id.clone();
+            let rid = match &mode {
+                ComposerMode::Reply { room_id, .. } | ComposerMode::Edit { room_id, .. }
+                    if !room_id.is_empty() =>
+                {
+                    Some(room_id.clone())
+                }
+                _ => data.resolve_real_outgoing_room_id(),
+            };
             let candidates = rid
                 .as_deref()
                 .and_then(|id| data.timelines.get(id))
@@ -2585,6 +2748,205 @@ impl MainWindow {
                 ctx_bg.emit(UiEvent::ErrorToast(format!("Invio fallito: {err}")));
             }
         });
+    }
+
+    fn open_merge_dialog(self: &Rc<Self>) {
+        let (selected_id, existing_group, candidate_rooms) = {
+            let data = self.ctx.data.lock().unwrap();
+            let Some(sel) = data.selected_room_id.clone() else {
+                return;
+            };
+            let existing = confluo_core::merged_chats::extract_merged_group_id(&sel)
+                .and_then(|gid| data.merged_chats.groups.iter().find(|g| g.id == gid).cloned());
+            let mut candidates: Vec<ChatRoomSummary> = data
+                .rooms
+                .values()
+                .filter(|r| r.is_conversation() && r.network != BridgeNetwork::Email)
+                .cloned()
+                .collect();
+            candidates.sort_by(|a, b| b.last_timestamp_ms.cmp(&a.last_timestamp_ms));
+            (sel, existing, candidates)
+        };
+
+        let dialog = adw::Window::builder()
+            .transient_for(&self.window)
+            .modal(true)
+            .title(if existing_group.is_some() {
+                "Gestisci chat unita"
+            } else {
+                "Unisci chat"
+            })
+            .default_width(420)
+            .default_height(460)
+            .build();
+
+        let root = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
+        root.set_margin_top(14);
+        root.set_margin_bottom(14);
+        root.set_margin_start(14);
+        root.set_margin_end(14);
+
+        let name_entry = gtk4::Entry::builder()
+            .placeholder_text("Nome personalizzato (opzionale)")
+            .build();
+        if let Some(ref grp) = existing_group {
+            name_entry.set_text(&grp.custom_name);
+        }
+        root.append(&name_entry);
+
+        let list_box = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+        let selected_set: Rc<RefCell<HashSet<String>>> = Rc::new(RefCell::new(
+            if let Some(ref grp) = existing_group {
+                grp.room_ids.iter().cloned().collect()
+            } else {
+                [selected_id.clone()].into_iter().collect()
+            },
+        ));
+
+        for room in &candidate_rooms {
+            let chk = gtk4::CheckButton::with_label(&format!(
+                "{} ({})",
+                room.display_name,
+                room.network.display_name()
+            ));
+            chk.set_active(selected_set.borrow().contains(&room.id));
+            let rid = room.id.clone();
+            let sel_ref = selected_set.clone();
+            chk.connect_toggled(move |c| {
+                let mut set = sel_ref.borrow_mut();
+                if c.is_active() {
+                    set.insert(rid.clone());
+                } else {
+                    set.remove(&rid);
+                }
+            });
+            list_box.append(&chk);
+        }
+
+        let scroll = gtk4::ScrolledWindow::builder()
+            .vexpand(true)
+            .child(&list_box)
+            .build();
+        root.append(&scroll);
+
+        let actions = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        actions.set_halign(gtk4::Align::End);
+
+        if let Some(ref grp) = existing_group {
+            let unmerge_btn = gtk4::Button::with_label("Dividi chat");
+            unmerge_btn.add_css_class("destructive-action");
+            let mw_ref = self.clone();
+            let dlg_ref = dialog.clone();
+            let gid = grp.id.clone();
+            let auto_key = grp.auto_merge_key.clone();
+            unmerge_btn.connect_clicked(move |_| {
+                let (payload, creds) = {
+                    let mut data = mw_ref.ctx.data.lock().unwrap();
+                    let now_ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis() as i64)
+                        .unwrap_or(0);
+                    data.merged_chats.groups.retain(|g| g.id != gid);
+                    if let Some(ref key) = auto_key {
+                        if !data.merged_chats.excluded_auto_merge_keys.contains(key) {
+                            data.merged_chats.excluded_auto_merge_keys.push(key.clone());
+                        }
+                    }
+                    data.merged_chats.updated_at_ms = now_ms;
+                    data.save_merged_chats_locally();
+                    data.selected_room_id = None;
+                    data.active_outgoing_room_id = None;
+                    (data.merged_chats.clone(), data.credentials.clone())
+                };
+                if let Some(creds) = creds {
+                    let ctx_bg = mw_ref.ctx.clone();
+                    ctx_bg.runtime.spawn(async move {
+                        let _ = ctx_bg
+                            .matrix
+                            .put_merged_chats_account_data(&creds, &payload)
+                            .await;
+                    });
+                }
+                mw_ref.render_room_list();
+                mw_ref.render_active_chat();
+                dlg_ref.close();
+            });
+            actions.append(&unmerge_btn);
+        }
+
+        let save_btn = gtk4::Button::with_label(if existing_group.is_some() {
+            "Salva"
+        } else {
+            "Unisci"
+        });
+        save_btn.add_css_class("suggested-action");
+        {
+            let mw_ref = self.clone();
+            let dlg_ref = dialog.clone();
+            let sel_ref = selected_set.clone();
+            let name_ref = name_entry.clone();
+            let existing_id = existing_group.as_ref().map(|g| g.id.clone());
+            save_btn.connect_clicked(move |_| {
+                let ids: Vec<String> = sel_ref.borrow().iter().cloned().collect();
+                if ids.len() < 2 {
+                    mw_ref.ctx.emit(UiEvent::ErrorToast(
+                        "Seleziona almeno 2 chat da unire".to_string(),
+                    ));
+                    return;
+                }
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
+                let gid = existing_id
+                    .clone()
+                    .unwrap_or_else(|| format!("linux-{now_ms}"));
+                let merged_id = confluo_core::merged_chats::merged_room_id_for(&gid);
+                let group = confluo_core::merged_chats::MergedChatGroup {
+                    id: gid.clone(),
+                    custom_name: name_ref.text().trim().to_string(),
+                    default_room_id: ids.first().cloned(),
+                    room_ids: ids,
+                    updated_at_ms: now_ms,
+                    is_auto_merged: false,
+                    auto_merge_key: None,
+                };
+                let (payload, creds) = {
+                    let mut data = mw_ref.ctx.data.lock().unwrap();
+                    let selected_set_ids: HashSet<&str> =
+                        group.room_ids.iter().map(String::as_str).collect();
+                    for other in &mut data.merged_chats.groups {
+                        if other.id != gid {
+                            other
+                                .room_ids
+                                .retain(|rid| !selected_set_ids.contains(rid.as_str()));
+                        }
+                    }
+                    data.merged_chats
+                        .groups
+                        .retain(|g| g.id != gid && g.room_ids.len() >= 2);
+                    data.merged_chats.groups.push(group);
+                    data.merged_chats.updated_at_ms = now_ms;
+                    data.save_merged_chats_locally();
+                    (data.merged_chats.clone(), data.credentials.clone())
+                };
+                if let Some(creds) = creds {
+                    let ctx_bg = mw_ref.ctx.clone();
+                    ctx_bg.runtime.spawn(async move {
+                        let _ = ctx_bg
+                            .matrix
+                            .put_merged_chats_account_data(&creds, &payload)
+                            .await;
+                    });
+                }
+                mw_ref.select_room(&merged_id);
+                dlg_ref.close();
+            });
+        }
+        actions.append(&save_btn);
+        root.append(&actions);
+        dialog.set_content(Some(&root));
+        dialog.present();
     }
 
     fn send_plain_text(&self, text: &str) {
@@ -2745,7 +3107,7 @@ impl MainWindow {
     fn send_media_bytes_with_ctx(ctx: AppContext, filename: String, mime: String, bytes: Vec<u8>) {
         let (creds, room_id) = {
             let data = ctx.data.lock().unwrap();
-            (data.credentials.clone(), data.selected_room_id.clone())
+            (data.credentials.clone(), data.resolve_real_outgoing_room_id())
         };
         let (Some(creds), Some(room_id)) = (creds, room_id) else {
             return;
@@ -2847,32 +3209,48 @@ impl MainWindow {
     }
 
     fn paginate_current_room(&self) {
-        let (creds, room_id, prev_batch) = {
+        let (creds, targets) = {
             let data = self.ctx.data.lock().unwrap();
-            let rid = data.selected_room_id.clone();
-            let pb = rid.as_ref().and_then(|id| data.prev_batches.get(id).cloned());
-            (data.credentials.clone(), rid, pb)
+            let targets: Vec<(String, String)> = data
+                .selected_room_id
+                .as_deref()
+                .map(|sel| {
+                    data.member_room_ids_for_selection(sel)
+                        .into_iter()
+                        .filter_map(|mid| {
+                            data.prev_batches
+                                .get(&mid)
+                                .cloned()
+                                .map(|pb| (mid, pb))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            (data.credentials.clone(), targets)
         };
-        let (Some(creds), Some(room_id), Some(from)) = (creds, room_id, prev_batch) else {
+        let Some(creds) = creds else {
             return;
         };
-        let ctx_bg = self.ctx.clone();
-        self.ctx.runtime.spawn(async move {
-            match ctx_bg.matrix.paginate_messages(&creds, &room_id, &from, 50).await {
-                Ok((messages, prev_batch)) => {
-                    ctx_bg.emit(UiEvent::OlderMessagesLoaded {
-                        room_id,
-                        messages,
-                        prev_batch,
-                    });
+        for (room_id, from) in targets {
+            let ctx_bg = self.ctx.clone();
+            let creds_bg = creds.clone();
+            self.ctx.runtime.spawn(async move {
+                match ctx_bg.matrix.paginate_messages(&creds_bg, &room_id, &from, 50).await {
+                    Ok((messages, prev_batch)) => {
+                        ctx_bg.emit(UiEvent::OlderMessagesLoaded {
+                            room_id,
+                            messages,
+                            prev_batch,
+                        });
+                    }
+                    Err(err) => {
+                        ctx_bg.emit(UiEvent::ErrorToast(format!(
+                            "Caricamento cronologia fallito: {err}"
+                        )));
+                    }
                 }
-                Err(err) => {
-                    ctx_bg.emit(UiEvent::ErrorToast(format!(
-                        "Caricamento cronologia fallito: {err}"
-                    )));
-                }
-            }
-        });
+            });
+        }
     }
 
     fn open_new_chat_dialog(self: &Rc<Self>) {

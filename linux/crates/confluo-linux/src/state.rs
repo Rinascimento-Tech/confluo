@@ -174,11 +174,13 @@ pub enum UiEvent {
 pub enum ComposerMode {
     Normal,
     Reply {
+        room_id: String,
         event_id: String,
         sender: String,
         preview: String,
     },
     Edit {
+        room_id: String,
         event_id: String,
         original_body: String,
     },
@@ -192,7 +194,9 @@ pub struct AppData {
     pub prev_batches: HashMap<String, String>,
     pub typing_users: HashMap<String, Vec<String>>,
     pub read_receipt_events_by_room: HashMap<String, HashSet<(String, String)>>,
+    pub merged_chats: confluo_core::merged_chats::MergedChatsPayload,
     pub selected_room_id: Option<String>,
+    pub active_outgoing_room_id: Option<String>,
     pub active_tab: InboxTab,
     pub active_network_filter: Option<BridgeNetwork>,
     pub search_query: String,
@@ -223,7 +227,9 @@ impl Default for AppData {
             prev_batches: HashMap::new(),
             typing_users: HashMap::new(),
             read_receipt_events_by_room: HashMap::new(),
+            merged_chats: confluo_core::merged_chats::load_merged_chats_file(&Self::merged_chats_path()),
             selected_room_id: None,
+            active_outgoing_room_id: None,
             active_tab: InboxTab::Inbox,
             active_network_filter: None,
             search_query: String::new(),
@@ -685,7 +691,7 @@ impl AppData {
                         && !room.is_bridge_bot_room
                         && !is_stale_backfill
                         && !is_bridge_burst
-                        && self.selected_room_id.as_deref() != Some(room_id.as_str())
+                        && !self.is_room_in_active_selection(&room_id)
                         && !room.last_message.is_empty()
                     {
                         notifications.push((
@@ -789,7 +795,127 @@ impl AppData {
 
         self.apply_all_read_receipts();
 
+        if let Some(remote_merged) = batch.merged_chats_payload {
+            let reconciled = confluo_core::merged_chats::reconcile_merged_payloads(
+                &self.merged_chats,
+                &remote_merged,
+            );
+            if reconciled != self.merged_chats {
+                self.merged_chats = reconciled;
+                let _ = confluo_core::merged_chats::save_merged_chats_file(
+                    &Self::merged_chats_path(),
+                    &self.merged_chats,
+                );
+            }
+        }
+
         notifications
+    }
+
+    pub fn merged_chats_path() -> std::path::PathBuf {
+        gtk4::glib::user_data_dir()
+            .join("confluo")
+            .join("merged_chats.json")
+    }
+
+    pub fn save_merged_chats_locally(&self) {
+        let _ = confluo_core::merged_chats::save_merged_chats_file(
+            &Self::merged_chats_path(),
+            &self.merged_chats,
+        );
+    }
+
+    pub fn inbox_entries(&self) -> Vec<ChatRoomSummary> {
+        let all_rooms: Vec<ChatRoomSummary> = self.rooms.values().cloned().collect();
+        confluo_core::merged_chats::build_inbox_entries(&all_rooms, &self.merged_chats.groups)
+    }
+
+    pub fn member_room_ids_for_selection(&self, selected_id: &str) -> Vec<String> {
+        if let Some(group_id) = confluo_core::merged_chats::extract_merged_group_id(selected_id) {
+            if let Some(group) = self.merged_chats.groups.iter().find(|g| g.id == group_id) {
+                let valid: Vec<String> = group
+                    .room_ids
+                    .iter()
+                    .filter(|rid| self.rooms.contains_key(rid.as_str()))
+                    .cloned()
+                    .collect();
+                if !valid.is_empty() {
+                    return valid;
+                }
+            }
+        }
+        if self.rooms.contains_key(selected_id) {
+            vec![selected_id.to_string()]
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub fn is_room_in_active_selection(&self, room_id: &str) -> bool {
+        let Some(ref sel) = self.selected_room_id else {
+            return false;
+        };
+        if sel == room_id {
+            return true;
+        }
+        self.member_room_ids_for_selection(sel)
+            .iter()
+            .any(|id| id == room_id)
+    }
+
+    pub fn resolve_real_outgoing_room_id(&self) -> Option<String> {
+        if let Some(ref out) = self.active_outgoing_room_id {
+            if !confluo_core::merged_chats::is_merged_room_id(out) && self.rooms.contains_key(out) {
+                return Some(out.clone());
+            }
+        }
+        let sel = self.selected_room_id.as_deref()?;
+        self.member_room_ids_for_selection(sel).into_iter().next()
+    }
+
+    pub fn messages_for_selection(&self, selected_id: &str) -> Vec<ChatMessage> {
+        let member_ids = self.member_room_ids_for_selection(selected_id);
+        if member_ids.len() <= 1 {
+            return member_ids
+                .first()
+                .and_then(|rid| self.timelines.get(rid))
+                .cloned()
+                .unwrap_or_default();
+        }
+        let slices: Vec<&[ChatMessage]> = member_ids
+            .iter()
+            .filter_map(|rid| self.timelines.get(rid).map(|v| v.as_slice()))
+            .collect();
+        confluo_core::merged_chats::merge_timelines(&slices)
+    }
+
+    pub fn resolve_outgoing_room_for_selection(
+        &self,
+        selected_id: &str,
+        is_first_resolution: bool,
+    ) -> Option<String> {
+        let Some(group_id) = confluo_core::merged_chats::extract_merged_group_id(selected_id) else {
+            return Some(selected_id.to_string());
+        };
+        let group = self.merged_chats.groups.iter().find(|g| g.id == group_id)?;
+        let member_rooms: Vec<&ChatRoomSummary> = group
+            .room_ids
+            .iter()
+            .filter_map(|rid| self.rooms.get(rid))
+            .collect();
+        let merged_msgs = self.messages_for_selection(selected_id);
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        confluo_core::merged_chats::resolve_outgoing_room_id(
+            &member_rooms,
+            group.default_room_id.as_deref(),
+            merged_msgs.last(),
+            self.active_outgoing_room_id.as_deref(),
+            is_first_resolution,
+            now_ms,
+        )
     }
 
     pub fn apply_read_receipts_for_room(&mut self, room_id: &str) {
@@ -902,6 +1028,9 @@ mod tests {
             member_user_ids: Vec::new(),
             joined_members_count: 2,
             is_whatsapp_status: false,
+            merged_group_id: None,
+            merged_room_ids: Vec::new(),
+            merged_networks: Vec::new(),
         }
     }
 

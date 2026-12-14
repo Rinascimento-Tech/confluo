@@ -369,6 +369,12 @@ pub struct ChatRoomSummary {
     pub member_user_ids: Vec<String>,
     pub joined_members_count: u32,
     pub is_whatsapp_status: bool,
+    #[serde(default)]
+    pub merged_group_id: Option<String>,
+    #[serde(default)]
+    pub merged_room_ids: Vec<String>,
+    #[serde(default)]
+    pub merged_networks: Vec<BridgeNetwork>,
 }
 
 impl ChatRoomSummary {
@@ -390,6 +396,9 @@ pub fn active_networks(rooms: &[ChatRoomSummary]) -> Vec<BridgeNetwork> {
     for room in rooms {
         if room.is_conversation() {
             present.insert(room.network);
+            for net in &room.merged_networks {
+                present.insert(*net);
+            }
         }
     }
     BridgeNetwork::ALL
@@ -435,7 +444,7 @@ pub fn filter_and_sort_rooms(
                 }
             }
             if let Some(net) = network_filter {
-                if room.network != net {
+                if room.network != net && !room.merged_networks.contains(&net) {
                     return false;
                 }
             }
@@ -611,6 +620,9 @@ mod tests {
             member_user_ids: vec![],
             joined_members_count: 2,
             is_whatsapp_status: false,
+            merged_group_id: None,
+            merged_room_ids: vec![],
+            merged_networks: vec![],
         }
     }
 
