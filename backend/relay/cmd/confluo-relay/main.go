@@ -74,6 +74,8 @@ func runServer(ctx context.Context, args []string) {
 		Addr:              *listen,
 		Handler:           srv,
 		ReadHeaderTimeout: 10 * time.Second,
+		WriteTimeout:      150 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	var adminSrv *http.Server
@@ -85,6 +87,9 @@ func runServer(ctx context.Context, args []string) {
 			Addr:              *adminListen,
 			Handler:           srv.AdminHandler(*adminToken),
 			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       15 * time.Second,
+			WriteTimeout:      30 * time.Second,
+			IdleTimeout:       60 * time.Second,
 		}
 		go func() {
 			log.Printf("confluo-relay admin listening on %s", *adminListen)

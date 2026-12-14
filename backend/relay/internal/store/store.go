@@ -15,13 +15,14 @@ import (
 )
 
 const (
-	DefaultTrialDays          = 30
-	DefaultMaxAccounts        = 5000
-	DefaultNeverConnectedTTL  = 24 * time.Hour
-	DefaultExpiredAccountTTL  = 30 * 24 * time.Hour
-	MonthlyPriceEUR           = 2.99
-	YearlyPriceEUR            = 29.00
-	DefaultCurrency           = "EUR"
+	DefaultTrialDays                = 30
+	DefaultMaxAccounts              = 5000
+	DefaultNeverConnectedTTL        = 24 * time.Hour
+	DefaultExpiredAccountTTL        = 30 * 24 * time.Hour
+	DefaultMarkConnectedMinInterval = 60 * time.Second
+	MonthlyPriceEUR                 = 2.99
+	YearlyPriceEUR                  = 29.00
+	DefaultCurrency                 = "EUR"
 )
 
 var ErrStoreFull = errors.New("relay account capacity reached")
@@ -101,23 +102,27 @@ func (a Account) DaysRemaining(now time.Time) int {
 }
 
 type Store struct {
-	mu                sync.RWMutex
-	path              string
-	accounts          map[string]Account // keyed by slug
-	nowFunc           func() time.Time
-	maxAccounts       int
-	neverConnectedTTL time.Duration
-	expiredAccountTTL time.Duration
+	mu                       sync.RWMutex
+	path                     string
+	accounts                 map[string]Account // keyed by slug
+	nowFunc                  func() time.Time
+	maxAccounts              int
+	neverConnectedTTL        time.Duration
+	expiredAccountTTL        time.Duration
+	markConnectedMinInterval time.Duration
+	lastConnectedPersisted   map[string]time.Time
 }
 
 func New(path string) (*Store, error) {
 	s := &Store{
-		path:              path,
-		accounts:          make(map[string]Account),
-		nowFunc:           time.Now,
-		maxAccounts:       DefaultMaxAccounts,
-		neverConnectedTTL: DefaultNeverConnectedTTL,
-		expiredAccountTTL: DefaultExpiredAccountTTL,
+		path:                     path,
+		accounts:                 make(map[string]Account),
+		nowFunc:                  time.Now,
+		maxAccounts:              DefaultMaxAccounts,
+		neverConnectedTTL:        DefaultNeverConnectedTTL,
+		expiredAccountTTL:        DefaultExpiredAccountTTL,
+		markConnectedMinInterval: DefaultMarkConnectedMinInterval,
+		lastConnectedPersisted:   make(map[string]time.Time),
 	}
 	if path != "" {
 		if err := s.load(); err != nil && !os.IsNotExist(err) {
@@ -257,7 +262,15 @@ func (s *Store) CreateTrial() (Account, string, error) {
 	return acc, token, nil
 }
 
+func (s *Store) SetMarkConnectedMinInterval(d time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.markConnectedMinInterval = d
+}
+
 // MarkConnected records the latest tunnel connection timestamp for an account.
+// To avoid rewriting the JSON store on flapping reconnects, disk persistence is
+// throttled after the initial connection (while always updating in-memory state).
 func (s *Store) MarkConnected(slug string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -267,15 +280,23 @@ func (s *Store) MarkConnected(slug string) error {
 	}
 	prev := acc
 	now := s.nowFunc().UTC()
+	firstConnect := acc.LastConnectedAt.IsZero()
 	acc.LastConnectedAt = now
 	if acc.LastSeenAt.Before(now) {
 		acc.LastSeenAt = now
 	}
 	s.accounts[slug] = acc
+
+	lastPersist := s.lastConnectedPersisted[slug]
+	if !firstConnect && s.markConnectedMinInterval > 0 && !lastPersist.IsZero() && now.Sub(lastPersist) < s.markConnectedMinInterval {
+		return nil
+	}
+
 	if err := s.saveLocked(); err != nil {
 		s.accounts[slug] = prev
 		return err
 	}
+	s.lastConnectedPersisted[slug] = now
 	return nil
 }
 
@@ -344,6 +365,7 @@ func (s *Store) pruneStaleLocked(now time.Time, neverConnectedTTL, expiredTTL ti
 		}
 		if acc.LastConnectedAt.IsZero() && acc.PaidUntil.IsZero() && neverConnectedTTL > 0 && now.Sub(acc.CreatedAt) > neverConnectedTTL {
 			delete(s.accounts, slug)
+			delete(s.lastConnectedPersisted, slug)
 			removed = append(removed, slug)
 			continue
 		}
@@ -354,6 +376,7 @@ func (s *Store) pruneStaleLocked(now time.Time, neverConnectedTTL, expiredTTL ti
 			}
 			if now.Sub(expiredAt) > expiredTTL {
 				delete(s.accounts, slug)
+				delete(s.lastConnectedPersisted, slug)
 				removed = append(removed, slug)
 			}
 		}
@@ -452,6 +475,7 @@ func (s *Store) Delete(slug string) (Account, error) {
 		s.accounts[slug] = acc
 		return Account{}, err
 	}
+	delete(s.lastConnectedPersisted, slug)
 	return acc, nil
 }
 
@@ -463,6 +487,7 @@ func (s *Store) ApplyBillingEvent(slug, event string, paidUntil time.Time) (Acco
 	if !ok {
 		return Account{}, os.ErrNotExist
 	}
+	prev := acc
 	switch event {
 	case "subscription.active", "subscription.renewed":
 		if paidUntil.IsZero() {
@@ -479,6 +504,7 @@ func (s *Store) ApplyBillingEvent(slug, event string, paidUntil time.Time) (Acco
 	}
 	s.accounts[slug] = acc
 	if err := s.saveLocked(); err != nil {
+		s.accounts[slug] = prev
 		return Account{}, err
 	}
 	return acc, nil

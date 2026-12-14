@@ -22,21 +22,24 @@ import (
 	"github.com/baldarn/confluo/relay/internal/store"
 )
 
+const DefaultMaxConcurrentRequestsPerSlug = 16
+
 type Config struct {
-	BaseDomain               string // e.g. "relay.confluo.app" (subdomains: <slug>.relay.confluo.app)
-	CheckoutBase             string // e.g. "https://confluo.app/relay/checkout?slug="
-	WebhookSecret            string
-	RequestTimeout           time.Duration
-	PoWDifficulty            int // leading zero bits (default 20)
-	PoWSecret                string
-	PoWTTL                   time.Duration
-	DisablePoW               bool
-	MaxTrialsPerIPPerHour    int
-	MaxTrialsPerSubnetPerDay int
-	MaxTrialsGlobalPerHour   int
-	MaxTrialsGlobalPerDay    int
-	NeverConnectedTTL        time.Duration
-	ExpiredAccountTTL        time.Duration
+	BaseDomain                   string // e.g. "relay.confluo.app" (subdomains: <slug>.relay.confluo.app)
+	CheckoutBase                 string // e.g. "https://confluo.app/relay/checkout?slug="
+	WebhookSecret                string
+	RequestTimeout               time.Duration
+	MaxConcurrentRequestsPerSlug int
+	PoWDifficulty                int // leading zero bits (default 20)
+	PoWSecret                    string
+	PoWTTL                       time.Duration
+	DisablePoW                   bool
+	MaxTrialsPerIPPerHour        int
+	MaxTrialsPerSubnetPerDay     int
+	MaxTrialsGlobalPerHour       int
+	MaxTrialsGlobalPerDay        int
+	NeverConnectedTTL            time.Duration
+	ExpiredAccountTTL            time.Duration
 }
 
 type tunnelSession struct {
@@ -45,26 +48,44 @@ type tunnelSession struct {
 	mu      sync.Mutex
 	pending map[string]chan protocol.Frame
 	closed  chan struct{}
+	sem     chan struct{}
 }
 
-func newTunnelSession(slug string, conn *protocol.Conn) *tunnelSession {
+func newTunnelSession(slug string, conn *protocol.Conn, maxConcurrent int) *tunnelSession {
+	if maxConcurrent <= 0 {
+		maxConcurrent = DefaultMaxConcurrentRequestsPerSlug
+	}
 	return &tunnelSession{
 		slug:    slug,
 		conn:    conn,
 		pending: make(map[string]chan protocol.Frame),
 		closed:  make(chan struct{}),
+		sem:     make(chan struct{}, maxConcurrent),
 	}
+}
+
+func (ts *tunnelSession) tryAcquireSlot() bool {
+	select {
+	case ts.sem <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (ts *tunnelSession) releaseSlot() {
+	<-ts.sem
 }
 
 func (ts *tunnelSession) readLoop(onClose func()) {
 	defer func() {
 		ts.mu.Lock()
+		close(ts.closed)
 		for id, ch := range ts.pending {
 			close(ch)
 			delete(ts.pending, id)
 		}
 		ts.mu.Unlock()
-		close(ts.closed)
 		_ = ts.conn.Close()
 		onClose()
 	}()
@@ -171,6 +192,9 @@ func New(cfg Config, st *store.Store) *Server {
 	}
 	if cfg.RequestTimeout <= 0 {
 		cfg.RequestTimeout = 125 * time.Second // accommodates Matrix long-poll and STT transcriptions
+	}
+	if cfg.MaxConcurrentRequestsPerSlug <= 0 {
+		cfg.MaxConcurrentRequestsPerSlug = DefaultMaxConcurrentRequestsPerSlug
 	}
 	if cfg.PoWDifficulty <= 0 {
 		cfg.PoWDifficulty = DefaultPoWDifficulty
@@ -469,7 +493,7 @@ func (s *Server) handleTunnelConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	session := newTunnelSession(acc.Slug, protocol.NewConn(rawConn, rw.Reader))
+	session := newTunnelSession(acc.Slug, protocol.NewConn(rawConn, rw.Reader), s.cfg.MaxConcurrentRequestsPerSlug)
 
 	now := s.store.Now()
 	s.mu.Lock()
@@ -550,6 +574,14 @@ func (s *Server) handleSubdomainProxy(w http.ResponseWriter, r *http.Request, sl
 		})
 		return
 	}
+
+	if !session.tryAcquireSlot() {
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{
+			"error": "too many concurrent requests for this relay",
+		})
+		return
+	}
+	defer session.releaseSlot()
 
 	body, err := io.ReadAll(io.LimitReader(r.Body, protocol.MaxBodyBytes+1))
 	if err != nil {
