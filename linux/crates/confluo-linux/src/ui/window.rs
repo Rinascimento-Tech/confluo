@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -52,7 +52,11 @@ pub struct MainWindow {
     rail_inbox_btn: gtk4::Button,
     rail_bridges_btn: gtk4::Button,
     rail_settings_btn: gtk4::Button,
-    inbox_pane: gtk4::Box,
+    split_view: adw::NavigationSplitView,
+    content_page: adw::NavigationPage,
+    toggle_inbox_btn: gtk4::Button,
+    is_narrow: Cell<bool>,
+    user_collapsed_wide: Cell<bool>,
     chips_scroll: gtk4::ScrolledWindow,
     chips_box: gtk4::Box,
     rendered_chips_state: Rc<RefCell<(Vec<BridgeNetwork>, Option<BridgeNetwork>)>>,
@@ -71,7 +75,8 @@ pub struct MainWindow {
     messages_box: gtk4::Box,
     messages_scroll: gtk4::ScrolledWindow,
     chat_stack: gtk4::Stack,
-    bot_commands_bar: gtk4::Box,
+    bot_commands_scroll: gtk4::ScrolledWindow,
+    outgoing_network_scroll: gtk4::ScrolledWindow,
     outgoing_network_bar: gtk4::Box,
     context_banner: gtk4::Box,
     context_banner_label: gtk4::Label,
@@ -93,7 +98,7 @@ impl MainWindow {
             .title("Confluo")
             .default_width(1220)
             .default_height(800)
-            .width_request(520)
+            .width_request(360)
             .height_request(480)
             .build();
 
@@ -162,21 +167,18 @@ impl MainWindow {
         section_stack.set_hexpand(true);
         section_stack.set_vexpand(true);
 
-        // --- Inbox + Chat Split View (resizable & collapsible) ---
-        let split_paned = gtk4::Paned::new(gtk4::Orientation::Horizontal);
-        split_paned.set_hexpand(true);
-        split_paned.set_vexpand(true);
-        split_paned.set_wide_handle(false);
-        split_paned.set_resize_start_child(false);
-        split_paned.set_shrink_start_child(true);
-        split_paned.set_resize_end_child(true);
-        split_paned.set_shrink_end_child(true);
-        split_paned.set_position(280);
+        // --- Inbox + Chat Split View (responsive & collapsible) ---
+        let split_view = adw::NavigationSplitView::new();
+        split_view.set_hexpand(true);
+        split_view.set_vexpand(true);
+        split_view.set_min_sidebar_width(240.0);
+        split_view.set_max_sidebar_width(340.0);
+        split_view.set_sidebar_width_fraction(0.30);
+        split_view.set_show_content(false);
 
         // Inbox Pane
         let inbox_pane = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
         inbox_pane.add_css_class("confluo-inbox-pane");
-        inbox_pane.set_width_request(190);
         inbox_pane.set_vexpand(true);
 
         // Inbox Top Header
@@ -231,19 +233,7 @@ impl MainWindow {
             .build();
         chips_scroll.set_margin_start(12);
         chips_scroll.set_margin_end(12);
-        {
-            let scroll_ctrl =
-                gtk4::EventControllerScroll::new(gtk4::EventControllerScrollFlags::VERTICAL);
-            let hadj = chips_scroll.hadjustment();
-            scroll_ctrl.connect_scroll(move |_ctrl, _dx, dy| {
-                let step = dy * 48.0;
-                let max = (hadj.upper() - hadj.page_size()).max(0.0);
-                let next = (hadj.value() + step).clamp(0.0, max);
-                hadj.set_value(next);
-                gtk4::glib::Propagation::Stop
-            });
-            chips_scroll.add_controller(scroll_ctrl);
-        }
+        attach_horizontal_wheel_scroll(&chips_scroll);
 
         let chips_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
         chips_box.set_margin_top(2);
@@ -283,12 +273,12 @@ impl MainWindow {
         rooms_scroll.set_child(Some(&room_list));
         inbox_pane.append(&rooms_scroll);
 
-        split_paned.set_start_child(Some(&inbox_pane));
+        let sidebar_page = adw::NavigationPage::new(&inbox_pane, "Inbox");
+        split_view.set_sidebar(Some(&sidebar_page));
 
         // --- Chat Pane ---
         let chat_stack = gtk4::Stack::new();
         chat_stack.add_css_class("confluo-chat-pane");
-        chat_stack.set_width_request(280);
         chat_stack.set_hexpand(true);
         chat_stack.set_vexpand(true);
 
@@ -308,6 +298,7 @@ impl MainWindow {
         chat_header.add_css_class("confluo-chat-header");
         chat_header.set_show_end_title_buttons(false);
         chat_header.set_show_start_title_buttons(false);
+        chat_header.set_centering_policy(adw::CenteringPolicy::Loose);
 
         let toggle_inbox_btn = gtk4::Button::from_icon_name("sidebar-show-symbolic");
         toggle_inbox_btn.set_tooltip_text(Some("Mostra/Nascondi inbox (Ctrl+B)"));
@@ -316,13 +307,18 @@ impl MainWindow {
 
         let chat_header_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
         chat_header_box.set_valign(gtk4::Align::Center);
+        chat_header_box.set_hexpand(true);
         let chat_avatar_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
         let chat_title_col = gtk4::Box::new(gtk4::Orientation::Vertical, 1);
+        chat_title_col.set_hexpand(true);
 
-        let title_top_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        let title_top_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+        title_top_row.set_hexpand(true);
         let chat_room_title = gtk4::Label::new(Some(""));
         chat_room_title.add_css_class("heading");
         chat_room_title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        chat_room_title.set_width_chars(1);
+        chat_room_title.set_halign(gtk4::Align::Start);
         let chat_net_pill_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
         title_top_row.append(&chat_room_title);
         title_top_row.append(&chat_net_pill_box);
@@ -330,6 +326,7 @@ impl MainWindow {
         let chat_room_subtitle = gtk4::Label::new(Some(""));
         chat_room_subtitle.add_css_class("confluo-caption");
         chat_room_subtitle.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        chat_room_subtitle.set_width_chars(1);
         chat_room_subtitle.set_halign(gtk4::Align::Start);
 
         chat_title_col.append(&title_top_row);
@@ -337,24 +334,27 @@ impl MainWindow {
 
         chat_header_box.append(&chat_avatar_box);
         chat_header_box.append(&chat_title_col);
-        chat_header.pack_start(&chat_header_box);
+        chat_header.set_title_widget(Some(&chat_header_box));
 
-        let chat_e2ee_badge = gtk4::Label::new(Some("🔒 E2EE"));
+        let chat_e2ee_badge = gtk4::Label::new(Some("🔒"));
         chat_e2ee_badge.add_css_class("confluo-e2ee-badge");
+        chat_e2ee_badge.set_tooltip_text(Some("Crittografia end-to-end attiva"));
         chat_e2ee_badge.set_visible(false);
         chat_header.pack_end(&chat_e2ee_badge);
 
-        let chat_incognito_badge = gtk4::Label::new(Some("🕶 Incognito"));
+        let chat_incognito_badge = gtk4::Label::new(Some("🕶"));
         chat_incognito_badge.add_css_class("confluo-e2ee-badge");
+        chat_incognito_badge.set_tooltip_text(Some("Modalità incognito"));
         chat_incognito_badge.set_visible(false);
         chat_header.pack_end(&chat_incognito_badge);
 
-        let chat_mark_read_btn = gtk4::Button::with_label("Segna letta");
+        let chat_mark_read_btn = gtk4::Button::from_icon_name("mail-read-symbolic");
         chat_mark_read_btn.add_css_class("flat");
+        chat_mark_read_btn.set_tooltip_text(Some("Segna come letta"));
         chat_mark_read_btn.set_visible(false);
         chat_header.pack_end(&chat_mark_read_btn);
 
-        let chat_merge_btn = gtk4::Button::with_label("Unisci");
+        let chat_merge_btn = gtk4::Button::from_icon_name("insert-link-symbolic");
         chat_merge_btn.add_css_class("flat");
         chat_merge_btn.set_tooltip_text(Some("Unisci o gestisci chat unificata"));
         chat_merge_btn.set_visible(false);
@@ -382,12 +382,19 @@ impl MainWindow {
         chat_content_box.append(&messages_scroll);
 
         // Quick-command chips for bridge bot rooms
+        let bot_commands_scroll = gtk4::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk4::PolicyType::External)
+            .vscrollbar_policy(gtk4::PolicyType::Never)
+            .propagate_natural_height(true)
+            .build();
+        bot_commands_scroll.set_margin_start(16);
+        bot_commands_scroll.set_margin_end(16);
+        bot_commands_scroll.set_margin_bottom(6);
+        bot_commands_scroll.set_visible(false);
+        attach_horizontal_wheel_scroll(&bot_commands_scroll);
         let bot_commands_bar = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
-        bot_commands_bar.set_margin_start(16);
-        bot_commands_bar.set_margin_end(16);
-        bot_commands_bar.set_margin_bottom(6);
-        bot_commands_bar.set_visible(false);
-        chat_content_box.append(&bot_commands_bar);
+        bot_commands_scroll.set_child(Some(&bot_commands_bar));
+        chat_content_box.append(&bot_commands_scroll);
 
         // Reply / Edit context banner
         let context_banner = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
@@ -433,10 +440,19 @@ impl MainWindow {
         chat_content_box.append(&attachment_banner);
 
         // Outgoing network switcher bar for merged chats
+        let outgoing_network_scroll = gtk4::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk4::PolicyType::External)
+            .vscrollbar_policy(gtk4::PolicyType::Never)
+            .propagate_natural_height(true)
+            .build();
+        outgoing_network_scroll.set_margin_top(6);
+        outgoing_network_scroll.set_margin_start(16);
+        outgoing_network_scroll.set_margin_end(16);
+        outgoing_network_scroll.set_visible(false);
+        attach_horizontal_wheel_scroll(&outgoing_network_scroll);
         let outgoing_network_bar = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
-        outgoing_network_bar.set_margin_top(6);
-        outgoing_network_bar.set_visible(false);
-        chat_content_box.append(&outgoing_network_bar);
+        outgoing_network_scroll.set_child(Some(&outgoing_network_bar));
+        chat_content_box.append(&outgoing_network_scroll);
 
         // Floating composer shell
         let composer_shell = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
@@ -479,8 +495,10 @@ impl MainWindow {
         chat_stack.add_named(&chat_content_box, Some("chat"));
         chat_stack.set_visible_child_name("empty");
 
-        split_paned.set_end_child(Some(&chat_stack));
-        section_stack.add_named(&split_paned, Some("inbox"));
+        let content_page = adw::NavigationPage::new(&chat_stack, "Chat");
+        content_page.set_can_pop(false);
+        split_view.set_content(Some(&content_page));
+        section_stack.add_named(&split_view, Some("inbox"));
 
         // --- Bridges View ---
         let bridges_view = BridgesView::new(ctx.clone());
@@ -508,7 +526,11 @@ impl MainWindow {
             rail_inbox_btn: rail_inbox_btn.clone(),
             rail_bridges_btn: rail_bridges_btn.clone(),
             rail_settings_btn: rail_settings_btn.clone(),
-            inbox_pane: inbox_pane.clone(),
+            split_view: split_view.clone(),
+            content_page,
+            toggle_inbox_btn: toggle_inbox_btn.clone(),
+            is_narrow: Cell::new(false),
+            user_collapsed_wide: Cell::new(false),
             chips_scroll,
             chips_box,
             rendered_chips_state: Rc::new(RefCell::new((Vec::new(), None))),
@@ -527,7 +549,8 @@ impl MainWindow {
             messages_box,
             messages_scroll,
             chat_stack,
-            bot_commands_bar: bot_commands_bar.clone(),
+            bot_commands_scroll,
+            outgoing_network_scroll,
             outgoing_network_bar: outgoing_network_bar.clone(),
             context_banner: context_banner.clone(),
             context_banner_label,
@@ -566,6 +589,26 @@ impl MainWindow {
             bot_commands_bar.append(&chip);
         }
 
+        // Responsive breakpoint: collapse inbox + chat to single-pane on narrow windows
+        {
+            let narrow_bp = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+                adw::BreakpointConditionLengthType::MaxWidth,
+                820.0,
+                adw::LengthUnit::Sp,
+            ));
+            let mw_apply = mw.clone();
+            narrow_bp.connect_apply(move |_| {
+                mw_apply.is_narrow.set(true);
+                mw_apply.sync_split_layout();
+            });
+            let mw_unapply = mw.clone();
+            narrow_bp.connect_unapply(move |_| {
+                mw_unapply.is_narrow.set(false);
+                mw_unapply.sync_split_layout();
+            });
+            window.add_breakpoint(narrow_bp);
+        }
+
         // Rail navigation signals
         {
             let mw_ref = mw.clone();
@@ -586,7 +629,7 @@ impl MainWindow {
                     mw_ref.toggle_inbox_pane();
                 } else {
                     mw_ref.switch_section("inbox");
-                    mw_ref.inbox_pane.set_visible(true);
+                    mw_ref.show_inbox_pane();
                 }
             });
         }
@@ -618,7 +661,7 @@ impl MainWindow {
                 if state.contains(gdk::ModifierType::CONTROL_MASK) {
                     if key == gdk::Key::k || key == gdk::Key::K {
                         mw_ref.switch_section("inbox");
-                        mw_ref.inbox_pane.set_visible(true);
+                        mw_ref.show_inbox_pane();
                         search_ref.grab_focus();
                         return gtk4::glib::Propagation::Stop;
                     }
@@ -999,6 +1042,9 @@ impl MainWindow {
                 self.login_view.reset_loading();
                 self.render_room_list();
                 self.chat_stack.set_visible_child_name("empty");
+                if self.is_narrow.get() {
+                    self.split_view.set_show_content(false);
+                }
                 self.update_sync_indicator(SyncStatus::Disconnected);
                 self.root_stack.set_visible_child_name("login");
             }
@@ -1017,9 +1063,51 @@ impl MainWindow {
         }
     }
 
+    fn sync_split_layout(&self) {
+        if self.is_narrow.get() {
+            self.split_view.set_collapsed(true);
+            self.content_page.set_can_pop(true);
+            if self.ctx.data.lock().unwrap().selected_room_id.is_none() {
+                self.split_view.set_show_content(false);
+            }
+            self.toggle_inbox_btn.set_icon_name("go-previous-symbolic");
+            self.toggle_inbox_btn
+                .set_tooltip_text(Some("Torna all'inbox (Ctrl+B)"));
+        } else {
+            let collapsed = self.user_collapsed_wide.get();
+            self.content_page.set_can_pop(false);
+            self.split_view.set_collapsed(collapsed);
+            if collapsed {
+                self.split_view.set_show_content(true);
+            }
+            self.toggle_inbox_btn
+                .set_icon_name("sidebar-show-symbolic");
+            self.toggle_inbox_btn
+                .set_tooltip_text(Some("Mostra/Nascondi inbox (Ctrl+B)"));
+        }
+    }
+
+    fn show_inbox_pane(&self) {
+        if self.is_narrow.get() {
+            self.split_view.set_show_content(false);
+        } else {
+            self.user_collapsed_wide.set(false);
+            self.sync_split_layout();
+        }
+    }
+
     fn toggle_inbox_pane(&self) {
-        let next = !self.inbox_pane.is_visible();
-        self.inbox_pane.set_visible(next);
+        if self.is_narrow.get() {
+            let show_content = self.split_view.shows_content();
+            if !show_content && self.ctx.data.lock().unwrap().selected_room_id.is_none() {
+                return;
+            }
+            self.split_view.set_show_content(!show_content);
+        } else {
+            let next_collapsed = !self.user_collapsed_wide.get();
+            self.user_collapsed_wide.set(next_collapsed);
+            self.sync_split_layout();
+        }
     }
 
     fn switch_section(&self, name: &str) {
@@ -1593,6 +1681,9 @@ impl MainWindow {
         self.context_banner.set_visible(false);
         self.render_room_list();
         self.render_active_chat();
+        if self.split_view.is_collapsed() {
+            self.split_view.set_show_content(true);
+        }
         for mid in &member_ids {
             self.ensure_initial_history_for_room(mid);
         }
@@ -1660,6 +1751,9 @@ impl MainWindow {
             let mut data = self.ctx.data.lock().unwrap();
             let Some(rid) = data.selected_room_id.clone() else {
                 self.chat_stack.set_visible_child_name("empty");
+                if self.is_narrow.get() {
+                    self.split_view.set_show_content(false);
+                }
                 return;
             };
             let room = data
@@ -1696,6 +1790,9 @@ impl MainWindow {
 
         let Some(room) = room_opt else {
             self.chat_stack.set_visible_child_name("empty");
+            if self.is_narrow.get() {
+                self.split_view.set_show_content(false);
+            }
             return;
         };
 
@@ -1709,9 +1806,18 @@ impl MainWindow {
         self.chat_merge_btn.set_visible(
             !room.is_bridge_bot_room && (is_merged || room.network != BridgeNetwork::Email),
         );
-        self.chat_merge_btn
-            .set_label(if is_merged { "Gestisci unione" } else { "Unisci" });
-        self.bot_commands_bar.set_visible(room.is_bridge_bot_room);
+        self.chat_merge_btn.set_tooltip_text(Some(if is_merged {
+            "Gestisci chat unita"
+        } else {
+            "Unisci chat"
+        }));
+        if is_merged {
+            self.chat_merge_btn.add_css_class("accent");
+        } else {
+            self.chat_merge_btn.remove_css_class("accent");
+        }
+        self.bot_commands_scroll
+            .set_visible(room.is_bridge_bot_room);
 
         while let Some(child) = self.outgoing_network_bar.first_child() {
             self.outgoing_network_bar.remove(&child);
@@ -1736,9 +1842,9 @@ impl MainWindow {
                 });
                 self.outgoing_network_bar.append(&btn);
             }
-            self.outgoing_network_bar.set_visible(true);
+            self.outgoing_network_scroll.set_visible(true);
         } else {
-            self.outgoing_network_bar.set_visible(false);
+            self.outgoing_network_scroll.set_visible(false);
         }
 
         let sub_text = if !typing.is_empty() {
@@ -3371,6 +3477,20 @@ impl MainWindow {
             list.append(&row);
         }
     }
+}
+
+fn attach_horizontal_wheel_scroll(scroll: &gtk4::ScrolledWindow) {
+    let scroll_ctrl =
+        gtk4::EventControllerScroll::new(gtk4::EventControllerScrollFlags::VERTICAL);
+    let hadj = scroll.hadjustment();
+    scroll_ctrl.connect_scroll(move |_ctrl, _dx, dy| {
+        let step = dy * 48.0;
+        let max = (hadj.upper() - hadj.page_size()).max(0.0);
+        let next = (hadj.value() + step).clamp(0.0, max);
+        hadj.set_value(next);
+        gtk4::glib::Propagation::Stop
+    });
+    scroll.add_controller(scroll_ctrl);
 }
 
 fn make_rail_button(icon_name: &str, tooltip: &str, active: bool) -> gtk4::Button {

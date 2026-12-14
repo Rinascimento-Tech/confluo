@@ -27,7 +27,10 @@ public sealed partial class MainWindow : Window
 {
     private readonly ConfluoViewModel _viewModel;
     private bool _isUpdatingSelection;
-    private bool _isInboxCollapsed;
+    private const double NarrowWindowBreakpoint = 760;
+    private bool _isInboxCollapsedWide;
+    private bool _showChatInNarrow;
+    private bool IsNarrowLayout => Bounds.Width > 0 && Bounds.Width < NarrowWindowBreakpoint;
 
     public MainWindow(ConfluoViewModel viewModel)
     {
@@ -172,11 +175,11 @@ public sealed partial class MainWindow : Window
         var isBridges = _viewModel.SelectedSection == AppSection.Bridges;
         var isSettings = _viewModel.SelectedSection == AppSection.Settings;
 
-        UpdateInboxColumnLayout();
-
         ChatPane.Visibility = isInbox ? Visibility.Visible : Visibility.Collapsed;
         BridgesPane.Visibility = isBridges ? Visibility.Visible : Visibility.Collapsed;
         SettingsPane.Visibility = isSettings ? Visibility.Visible : Visibility.Collapsed;
+
+        UpdateInboxColumnLayout();
 
         ApplyRailButtonStyle(NavInboxButton, isInbox);
         ApplyRailButtonStyle(NavBridgesButton, isBridges);
@@ -185,7 +188,38 @@ public sealed partial class MainWindow : Window
 
     private void UpdateInboxColumnLayout()
     {
-        var showInbox = _viewModel.SelectedSection == AppSection.Inbox && !_isInboxCollapsed;
+        if (_viewModel.SelectedSection != AppSection.Inbox)
+        {
+            InboxPane.Visibility = Visibility.Collapsed;
+            InboxColumn.Width = new GridLength(0);
+            ContentColumn.Width = new GridLength(1, GridUnitType.Star);
+            return;
+        }
+
+        if (IsNarrowLayout)
+        {
+            var showChat = _showChatInNarrow && _viewModel.ActiveRoom is not null;
+            if (showChat)
+            {
+                InboxPane.Visibility = Visibility.Collapsed;
+                InboxColumn.Width = new GridLength(0);
+                ContentColumn.Width = new GridLength(1, GridUnitType.Star);
+                ChatPane.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                _showChatInNarrow = false;
+                InboxPane.Visibility = Visibility.Visible;
+                InboxColumn.Width = new GridLength(1, GridUnitType.Star);
+                ContentColumn.Width = new GridLength(0);
+                ChatPane.Visibility = Visibility.Collapsed;
+            }
+            return;
+        }
+
+        ContentColumn.Width = new GridLength(1, GridUnitType.Star);
+        ChatPane.Visibility = Visibility.Visible;
+        var showInbox = !_isInboxCollapsedWide;
         InboxPane.Visibility = showInbox ? Visibility.Visible : Visibility.Collapsed;
         if (!showInbox)
         {
@@ -195,6 +229,36 @@ public sealed partial class MainWindow : Window
 
         var width = Bounds.Width > 0 && Bounds.Width < 900 ? 230 : 290;
         InboxColumn.Width = new GridLength(width);
+    }
+
+    private void ShowInboxPane()
+    {
+        if (IsNarrowLayout)
+        {
+            _showChatInNarrow = false;
+        }
+        else
+        {
+            _isInboxCollapsedWide = false;
+        }
+        UpdateInboxColumnLayout();
+    }
+
+    private void ToggleInboxPane()
+    {
+        if (IsNarrowLayout)
+        {
+            if (!_showChatInNarrow && _viewModel.ActiveRoom is null)
+            {
+                return;
+            }
+            _showChatInNarrow = !_showChatInNarrow;
+        }
+        else
+        {
+            _isInboxCollapsedWide = !_isInboxCollapsedWide;
+        }
+        UpdateInboxColumnLayout();
     }
 
     private static void ApplyRailButtonStyle(Button button, bool isActive)
@@ -390,6 +454,7 @@ public sealed partial class MainWindow : Window
         {
             _viewModel.SelectedSection = AppSection.Inbox;
             _viewModel.SelectedNetworkFilter = _viewModel.SelectedNetworkFilter == info.Network ? null : info.Network;
+            ShowInboxPane();
         };
         return button;
     }
@@ -399,8 +464,7 @@ public sealed partial class MainWindow : Window
         if (_viewModel.IsAuthenticated)
         {
             _viewModel.SelectedSection = AppSection.Inbox;
-            _isInboxCollapsed = false;
-            UpdateInboxColumnLayout();
+            ShowInboxPane();
             SearchBox.Focus(FocusState.Programmatic);
             args.Handled = true;
         }
@@ -411,29 +475,26 @@ public sealed partial class MainWindow : Window
         if (_viewModel.IsAuthenticated)
         {
             _viewModel.SelectedSection = AppSection.Inbox;
-            _isInboxCollapsed = !_isInboxCollapsed;
-            UpdateInboxColumnLayout();
+            ToggleInboxPane();
             args.Handled = true;
         }
     }
 
     private void ToggleInbox_Click(object sender, RoutedEventArgs e)
     {
-        _isInboxCollapsed = !_isInboxCollapsed;
-        UpdateInboxColumnLayout();
+        ToggleInboxPane();
     }
 
     private void NavInbox_Click(object sender, RoutedEventArgs e)
     {
         if (_viewModel.SelectedSection == AppSection.Inbox)
         {
-            _isInboxCollapsed = !_isInboxCollapsed;
-            UpdateInboxColumnLayout();
+            ToggleInboxPane();
         }
         else
         {
-            _isInboxCollapsed = false;
             _viewModel.SelectedSection = AppSection.Inbox;
+            ShowInboxPane();
         }
     }
 
@@ -449,6 +510,15 @@ public sealed partial class MainWindow : Window
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e) => _viewModel.SearchQuery = SearchBox.Text;
 
+    private void RoomsListView_ItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (IsNarrowLayout && e.ClickedItem is ChatRoomSummary)
+        {
+            _showChatInNarrow = true;
+            UpdateInboxColumnLayout();
+        }
+    }
+
     private async void RoomsListView_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_isUpdatingSelection)
@@ -459,6 +529,11 @@ public sealed partial class MainWindow : Window
         if (RoomsListView.SelectedItem is ChatRoomSummary room)
         {
             await _viewModel.SelectRoomAsync(room);
+            if (IsNarrowLayout)
+            {
+                _showChatInNarrow = true;
+                UpdateInboxColumnLayout();
+            }
         }
     }
 
