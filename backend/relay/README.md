@@ -28,6 +28,8 @@ and two headers:
 
 `event_id` must be unique per event: a repeated ID is acknowledged with `{"duplicate": true}` and not applied again.
 
+`account.suspended` puts the account on a billing hold that only `subscription.active` or `subscription.renewed` lifts. The admin Pause/Resume is tracked separately: billing events never lift an admin pause, and an admin Resume never lifts a billing hold.
+
 ## Running the Relay Client (User's Home Stack)
 
 Enabled automatically via `--access-mode relay` in `backend/confluo_setup.py` (Docker Compose profile `relay`).

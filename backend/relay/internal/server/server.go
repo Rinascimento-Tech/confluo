@@ -300,7 +300,7 @@ func (s *Server) handleTLSAsk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	acc, exists := s.store.GetBySlug(slug)
-	if !exists || acc.Suspended || acc.TokenHash == "" {
+	if !exists || acc.IsSuspended() || acc.TokenHash == "" {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
@@ -394,7 +394,7 @@ func (s *Server) handleBillingWebhook(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": err.Error()})
 		return
 	}
-	if acc.Suspended {
+	if acc.IsSuspended() {
 		s.DisconnectSlug(acc.Slug)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -474,7 +474,7 @@ func (s *Server) handleTunnelConnect(w http.ResponseWriter, r *http.Request) {
 	now := s.store.Now()
 	s.mu.Lock()
 	fresh, exists := s.store.GetBySlug(acc.Slug)
-	if !exists || fresh.Suspended || fresh.TokenHash == "" || fresh.TokenHash != acc.TokenHash || fresh.EffectiveStatus(now) == "expired" {
+	if !exists || fresh.IsSuspended() || fresh.TokenHash == "" || fresh.TokenHash != acc.TokenHash || fresh.EffectiveStatus(now) == "expired" {
 		s.mu.Unlock()
 		_ = rawConn.Close()
 		return
@@ -625,7 +625,7 @@ func (s *Server) DisconnectSlug(slug string) bool {
 }
 
 func (s *Server) PauseAccount(slug string) (store.Account, bool, error) {
-	acc, err := s.store.SetSuspended(slug, true)
+	acc, err := s.store.SetAdminSuspended(slug, true)
 	if err != nil {
 		return store.Account{}, false, err
 	}
@@ -635,7 +635,7 @@ func (s *Server) PauseAccount(slug string) (store.Account, bool, error) {
 }
 
 func (s *Server) ResumeAccount(slug string) (store.Account, error) {
-	acc, err := s.store.SetSuspended(slug, false)
+	acc, err := s.store.SetAdminSuspended(slug, false)
 	if err != nil {
 		return store.Account{}, err
 	}
