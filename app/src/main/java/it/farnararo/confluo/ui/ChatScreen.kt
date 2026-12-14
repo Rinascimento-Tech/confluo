@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,6 +35,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -83,6 +85,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -109,6 +112,7 @@ import it.farnararo.confluo.model.SendStatus
 import it.farnararo.confluo.model.UnifiedContact
 import it.farnararo.confluo.ui.components.AvatarWithNetworkBadge
 import it.farnararo.confluo.ui.components.MergeChatsDialog
+import it.farnararo.confluo.ui.components.NetworkLogo
 import it.farnararo.confluo.ui.components.NetworkPill
 import it.farnararo.confluo.ui.components.ScheduleTimeDialog
 import it.farnararo.confluo.ui.components.UnmergeConfirmDialog
@@ -424,36 +428,56 @@ fun ChatScreen(
                                 Spacer(modifier = Modifier.height(2.dp))
                                 if (room.isMerged) {
                                     Row(
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                                     ) {
                                         room.mergedRooms.map { it.network }.distinct().forEach { net ->
                                             val isSelected = activeNetworkFilter == net
-                                            Surface(
-                                                color = if (isSelected) net.badgeColor.copy(alpha = 0.25f) else Color.Transparent,
-                                                shape = RoundedCornerShape(8.dp),
-                                                modifier = Modifier.selectable(
-                                                    selected = isSelected,
-                                                    onClick = { onToggleNetworkFilter(net) },
-                                                    role = Role.Tab,
-                                                ),
+                                            val dimmed = activeNetworkFilter != null && !isSelected
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .heightIn(min = 32.dp)
+                                                    .clip(CircleShape)
+                                                    .selectable(
+                                                        selected = isSelected,
+                                                        onClick = { onToggleNetworkFilter(net) },
+                                                        role = Role.Tab,
+                                                    )
+                                                    .padding(horizontal = 4.dp, vertical = 4.dp),
                                             ) {
-                                                Box(modifier = Modifier.padding(horizontal = 2.dp, vertical = 1.dp)) {
-                                                    NetworkPill(network = net)
+                                                Surface(
+                                                    color = if (isSelected) net.badgeColor.copy(alpha = 0.22f) else Color.Transparent,
+                                                    border = if (isSelected) BorderStroke(1.5.dp, net.badgeColor) else null,
+                                                    shape = CircleShape,
+                                                ) {
+                                                    Box(modifier = Modifier.padding(2.dp)) {
+                                                        NetworkLogo(
+                                                            network = net,
+                                                            size = 20.dp,
+                                                            modifier = Modifier.alpha(if (dimmed) 0.4f else 1f),
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
                                         if (activeNetworkFilter != null) {
-                                            Text(
-                                                text = "Tutte",
-                                                color = ConfluoPrimary,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.SemiBold,
+                                            Box(
+                                                contentAlignment = Alignment.Center,
                                                 modifier = Modifier
+                                                    .heightIn(min = 32.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
                                                     .clickable { onToggleNetworkFilter(null) }
-                                                    .padding(horizontal = 4.dp),
-                                            )
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                            ) {
+                                                Text(
+                                                    text = "Tutte",
+                                                    color = ConfluoPrimary,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                )
+                                            }
                                         }
                                     }
                                 } else {
@@ -576,27 +600,60 @@ fun ChatScreen(
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
                         )
+                        val networkCounts = remember(room.mergedRooms) {
+                            room.mergedRooms.groupingBy { it.network }.eachCount()
+                        }
                         room.mergedRooms.forEach { member ->
                             val isSelected = member.id == activeOutgoingRoomId
-                            Surface(
-                                color = if (isSelected) member.network.badgeColor.copy(alpha = 0.22f) else ConfluoSurfaceElevated,
-                                shape = RoundedCornerShape(14.dp),
+                            val hasDuplicateNetwork = (networkCounts[member.network] ?: 0) > 1
+                            val chipShape = if (hasDuplicateNetwork) RoundedCornerShape(16.dp) else CircleShape
+                            Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .clip(chipShape)
                                     .selectable(
                                         selected = isSelected,
                                         onClick = { onSelectOutgoingRoom(member.id) },
                                         role = Role.RadioButton,
                                     ),
                             ) {
-                                Text(
-                                    text = member.network.displayName,
-                                    color = if (isSelected) member.network.badgeColor else ConfluoTextSecondary,
-                                    fontSize = 11.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                )
+                                Surface(
+                                    color = if (isSelected) member.network.badgeColor.copy(alpha = 0.22f) else ConfluoSurfaceElevated,
+                                    border = if (isSelected) BorderStroke(1.5.dp, member.network.badgeColor) else null,
+                                    shape = chipShape,
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(
+                                            horizontal = if (hasDuplicateNetwork) 6.dp else 3.dp,
+                                            vertical = 3.dp,
+                                        ),
+                                    ) {
+                                        NetworkLogo(
+                                            network = member.network,
+                                            size = 24.dp,
+                                            contentDescription = if (hasDuplicateNetwork) {
+                                                "${member.network.displayName}: ${member.displayName}"
+                                            } else {
+                                                member.network.displayName
+                                            },
+                                            modifier = Modifier.alpha(if (isSelected) 1f else 0.45f),
+                                        )
+                                        if (hasDuplicateNetwork) {
+                                            Text(
+                                                text = member.displayName,
+                                                color = if (isSelected) ConfluoTextPrimary else ConfluoTextSecondary,
+                                                fontSize = 11.sp,
+                                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.widthIn(max = 72.dp),
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1433,13 +1490,10 @@ private fun MessageMetaRow(
         modifier = modifier,
     ) {
         if (showNetworkBadge && message.network != null) {
-            Text(
-                text = "${message.network.shortLabel} • ",
-                color = if (message.isOwn) metaStrongColor else message.network.badgeColor,
-                fontSize = MESSAGE_META_TEXT_SIZE,
-                lineHeight = MESSAGE_META_LINE_HEIGHT,
-                letterSpacing = 0.sp,
-                fontWeight = FontWeight.SemiBold,
+            NetworkLogo(
+                network = message.network,
+                size = 13.dp,
+                modifier = Modifier.padding(end = 4.dp),
             )
         }
         if (isBookmarked) {
