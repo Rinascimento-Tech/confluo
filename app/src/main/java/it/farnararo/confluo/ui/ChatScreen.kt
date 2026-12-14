@@ -187,6 +187,7 @@ fun ChatScreen(
     contactCallbacks: ContactCallbacks = ContactCallbacks(),
     onOpenLinkedRoom: (roomId: String) -> Unit = {},
     onLoadMedia: suspend (MediaSource) -> ByteArray?,
+    onLoadImageThumbnail: suspend (MediaSource) -> ByteArray? = onLoadMedia,
     onLoadAvatar: suspend (String) -> ByteArray? = { null },
     transcriptions: Map<String, String> = emptyMap(),
     transcribingEventIds: Set<String> = emptySet(),
@@ -906,6 +907,7 @@ fun ChatScreen(
                     onRemindMe = { reminderTargetMsg = msg },
                     onReact = { emoji -> onToggleReaction(msg.eventId, emoji) },
                     onLoadMedia = onLoadMedia,
+                    onLoadImageThumbnail = onLoadImageThumbnail,
                     onLoadAvatar = onLoadAvatar,
                     transcription = msg.eventId?.let { transcriptions[it] },
                     isTranscribing = msg.eventId != null && msg.eventId in transcribingEventIds,
@@ -1024,6 +1026,7 @@ private fun MessageBubble(
     onRemindMe: () -> Unit = {},
     onReact: (String) -> Unit,
     onLoadMedia: suspend (MediaSource) -> ByteArray?,
+    onLoadImageThumbnail: suspend (MediaSource) -> ByteArray? = onLoadMedia,
     onLoadAvatar: suspend (String) -> ByteArray?,
     transcription: String? = null,
     isTranscribing: Boolean = false,
@@ -1143,7 +1146,7 @@ private fun MessageBubble(
                         MessageKind.IMAGE -> {
                             val source = message.mediaSource
                             if (source != null) {
-                                MatrixImageAttachment(source = source, onLoadMedia = onLoadMedia)
+                                MatrixImageAttachment(source = source, onLoadImage = onLoadImageThumbnail)
                             }
                             if (message.body.isNotBlank() && message.body != message.filename) {
                                 Spacer(modifier = Modifier.height(4.dp))
@@ -1672,11 +1675,12 @@ private const val INLINE_IMAGE_MAX_PX = 1080
 @Composable
 private fun MatrixImageAttachment(
     source: MediaSource,
-    onLoadMedia: suspend (MediaSource) -> ByteArray?,
+    onLoadImage: suspend (MediaSource) -> ByteArray?,
 ) {
     val context = LocalContext.current
-    val bytes by produceState<ByteArray?>(initialValue = null, key1 = source) {
-        value = onLoadMedia(source)
+    val mediaKey = remember(source) { runCatching { source.url() }.getOrNull() ?: source }
+    val bytes by produceState<ByteArray?>(initialValue = null, key1 = mediaKey) {
+        value = onLoadImage(source)
     }
     // Coil decodes off the main thread and downsamples to the requested size.
     val request = remember(bytes) {
