@@ -16,6 +16,30 @@ private val EBAY_DOMAINS = listOf(
 /** Subito.it own domains. */
 private val SUBITO_DOMAINS = listOf("subito.it")
 
+/** Origin rules passed to WebViewCompat.addWebMessageListener for the Subito credential bridge. */
+internal val SUBITO_BRIDGE_ALLOWED_ORIGINS = setOf(
+    "https://subito.it",
+    "https://*.subito.it",
+)
+
+/** Defense-in-depth check on the sourceOrigin reported by WebViewCompat.WebMessageListener. */
+internal fun isAllowedSubitoBridgeOrigin(origin: String?): Boolean {
+    val raw = origin?.trim()?.lowercase() ?: return false
+    if (!raw.startsWith("https://")) return false
+    val authority = raw.removePrefix("https://")
+    if (authority.isEmpty() || '/' in authority || '@' in authority || '?' in authority || '#' in authority) {
+        return false
+    }
+    val host = if (':' in authority) {
+        val parts = authority.split(':')
+        if (parts.size != 2 || parts[1] != "443") return false
+        parts[0]
+    } else {
+        authority
+    }
+    return isSubitoHost(host)
+}
+
 /** Wallapop own domains (country subdomains live under wallapop.com, plus iam/auth). */
 private val WALLAPOP_DOMAINS = listOf("wallapop.com")
 

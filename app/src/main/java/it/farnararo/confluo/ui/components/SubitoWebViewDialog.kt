@@ -6,12 +6,13 @@ import android.net.Uri
 import android.util.Log
 import android.view.ViewGroup
 import android.webkit.CookieManager
-import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -69,8 +70,12 @@ private val SUBITO_CAPTURE_JS = """
       function emit(apiKey, token, userId) {
         if (!apiKey || !token) return;
         try {
-          if (window.ConfluoSubitoBridge && window.ConfluoSubitoBridge.onCredentials) {
-            window.ConfluoSubitoBridge.onCredentials(String(apiKey), String(token), String(userId || ''));
+          if (window.ConfluoSubitoBridge && window.ConfluoSubitoBridge.postMessage) {
+            window.ConfluoSubitoBridge.postMessage(JSON.stringify({
+              api_key: String(apiKey),
+              token: String(token),
+              user_id: String(userId || '')
+            }));
           }
         } catch (e) {}
       }
@@ -152,6 +157,9 @@ fun SubitoWebViewDialog(
     DisposableEffect(Unit) {
         onDispose {
             webViewRef?.apply {
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                    runCatching { WebViewCompat.removeWebMessageListener(this, "ConfluoSubitoBridge") }
+                }
                 stopLoading()
                 destroy()
             }
@@ -266,20 +274,20 @@ fun SubitoWebViewDialog(
                                 }
                             }
 
-                            // The interface is visible to every frame of every page: only accept calls
-                            // while the top-level page is Subito (checked on the UI thread, where
-                            // WebView.getUrl() may be read).
-                            val jsBridge = object {
-                                @JavascriptInterface
-                                fun onCredentials(apiKey: String?, token: String?, userId: String?) {
-                                    wv.post {
-                                        if (!isSubitoHost(subitoUrlHost(wv.url))) return@post
-                                        completeWithCredentials(
-                                            apiKey.orEmpty(),
-                                            token.orEmpty(),
-                                            userId.orEmpty(),
-                                        )
-                                    }
+                            // Exposed only to https://subito.it and https://*.subito.it via
+                            // WebViewCompat.addWebMessageListener; third-party iframes cannot
+                            // reach it, and we also enforce main-frame + origin checks here.
+                            val webMessageListener = WebViewCompat.WebMessageListener { view, message, sourceOrigin, isMainFrame, _ ->
+                                if (!isMainFrame) return@WebMessageListener
+                                if (!isAllowedSubitoBridgeOrigin(sourceOrigin.toString())) return@WebMessageListener
+                                val raw = message.data ?: return@WebMessageListener
+                                val parsed = runCatching { JSONObject(raw) }.getOrNull() ?: return@WebMessageListener
+                                val apiKey = parsed.optString("api_key", "")
+                                val token = parsed.optString("token", "")
+                                val userId = parsed.optString("user_id", "")
+                                view.post {
+                                    if (!isSubitoHost(subitoUrlHost(view.url))) return@post
+                                    completeWithCredentials(apiKey, token, userId)
                                 }
                             }
 
@@ -390,7 +398,14 @@ fun SubitoWebViewDialog(
                                     loadWithOverviewMode = false
                                 }
                                 cookieManager.setAcceptThirdPartyCookies(this, true)
-                                addJavascriptInterface(jsBridge, "ConfluoSubitoBridge")
+                                if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                                    WebViewCompat.addWebMessageListener(
+                                        this,
+                                        "ConfluoSubitoBridge",
+                                        SUBITO_BRIDGE_ALLOWED_ORIGINS,
+                                        webMessageListener,
+                                    )
+                                }
                                 webChromeClient = WebChromeClient()
                                 webViewClient = object : WebViewClient() {
                                     override fun shouldOverrideUrlLoading(

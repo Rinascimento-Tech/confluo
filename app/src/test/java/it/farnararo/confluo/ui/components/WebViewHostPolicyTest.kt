@@ -83,6 +83,22 @@ class WebViewHostPolicyTest {
     }
 
     @Test
+    fun subitoBridgeOriginAllowsOnlyHttpsSubitoOrigins() {
+        assertTrue(isAllowedSubitoBridgeOrigin("https://subito.it"))
+        assertTrue(isAllowedSubitoBridgeOrigin("https://www.subito.it"))
+        assertTrue(isAllowedSubitoBridgeOrigin("https://areariservata.subito.it"))
+        assertTrue(isAllowedSubitoBridgeOrigin("https://areariservata.subito.it:443"))
+        assertFalse(isAllowedSubitoBridgeOrigin("http://areariservata.subito.it"))
+        assertFalse(isAllowedSubitoBridgeOrigin("https://areariservata.subito.it:8443"))
+        assertFalse(isAllowedSubitoBridgeOrigin("https://subito.it.evil.example"))
+        assertFalse(isAllowedSubitoBridgeOrigin("https://subito.it@evil.example"))
+        assertFalse(isAllowedSubitoBridgeOrigin("https://evil.example"))
+        assertFalse(isAllowedSubitoBridgeOrigin("https://areariservata.subito.it/chat"))
+        assertFalse(isAllowedSubitoBridgeOrigin("null"))
+        assertFalse(isAllowedSubitoBridgeOrigin(null))
+    }
+
+    @Test
     fun vintedNavigationAllowsVintedAndSsoOrChallengeProvidersOnly() {
         assertTrue(isVintedHost("www.vinted.it"))
         assertTrue(isVintedHost("vinted.fr"))
