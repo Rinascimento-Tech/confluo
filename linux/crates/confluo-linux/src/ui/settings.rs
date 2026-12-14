@@ -6,7 +6,7 @@ use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
 
-use crate::secret_store::SecretStore;
+use crate::secret_store::{SecretStorageBackend, SecretStore};
 use crate::state::{AppContext, UiEvent};
 
 pub struct SettingsView {
@@ -214,7 +214,13 @@ impl SettingsView {
             gtk4::glib::spawn_future_local(async move {
                 if let Some(Some(existing)) = rx.recv().await {
                     let preview: String = format_recovery_key(&existing).chars().take(14).collect();
-                    status_ref.set_text(&format!("Chiave salvata nel portachiavi ({preview}…)"));
+                    if SecretStore::has_plaintext_fallback() {
+                        status_ref.set_text(&format!(
+                            "Attenzione: portachiavi non disponibile, chiave salvata in chiaro (0600) ({preview}…)"
+                        ));
+                    } else {
+                        status_ref.set_text(&format!("Chiave salvata nel portachiavi ({preview}…)"));
+                    }
                 }
             });
         }
@@ -231,7 +237,8 @@ impl SettingsView {
                         status_ref.set_text("Salvataggio chiave nel portachiavi in corso…");
                         let ctx_bg = ctx_save.clone();
                         let status_done = status_ref.clone();
-                        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Result<(), String>>();
+                        let (tx, mut rx) =
+                            tokio::sync::mpsc::unbounded_channel::<Result<SecretStorageBackend, String>>();
                         ctx_save.runtime.spawn(async move {
                             let res = SecretStore::save_recovery_key(&cleaned)
                                 .await
@@ -241,9 +248,18 @@ impl SettingsView {
                         gtk4::glib::spawn_future_local(async move {
                             if let Some(res) = rx.recv().await {
                                 match res {
-                                    Ok(()) => {
+                                    Ok(SecretStorageBackend::Keyring) => {
                                         status_done.set_text("Chiave valida — salvata nel portachiavi di sistema.");
                                         ctx_bg.emit(UiEvent::InfoToast("Recovery Key salvata in sicurezza".into()));
+                                    }
+                                    Ok(SecretStorageBackend::PlaintextFallback(path)) => {
+                                        status_done.set_text(&format!(
+                                            "Attenzione: portachiavi non disponibile — chiave salvata in chiaro (0600) in {}",
+                                            path.display()
+                                        ));
+                                        ctx_bg.emit(UiEvent::ErrorToast(
+                                            "Portachiavi non disponibile: Recovery Key salvata in chiaro su disco (0600)".into(),
+                                        ));
                                     }
                                     Err(err) => {
                                         status_done.set_text(&format!("Errore salvataggio: {err}"));

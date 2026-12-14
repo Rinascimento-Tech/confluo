@@ -7,7 +7,7 @@ use libadwaita as adw;
 use libadwaita::prelude::*;
 use std::path::PathBuf;
 
-use crate::secret_store::SecretStore;
+use crate::secret_store::{SecretStorageBackend, SecretStore};
 use crate::state::{AppContext, UiEvent};
 use crate::ui::build_logo_image;
 
@@ -162,10 +162,19 @@ impl LoginView {
                 ctx.runtime.spawn(async move {
                     match ctx_bg.matrix.login_password(&hs, &user, &pass).await {
                         Ok(creds) => {
-                            if let Err(err) = SecretStore::save_session(&creds).await {
-                                ctx_bg.emit(UiEvent::ErrorToast(format!(
-                                    "Sessione non salvata nel portachiavi: {err}"
-                                )));
+                            match SecretStore::save_session(&creds).await {
+                                Ok(SecretStorageBackend::Keyring) => {}
+                                Ok(SecretStorageBackend::PlaintextFallback(path)) => {
+                                    ctx_bg.emit(UiEvent::ErrorToast(format!(
+                                        "Portachiavi di sistema non disponibile: sessione salvata in chiaro (0600) in {}",
+                                        path.display()
+                                    )));
+                                }
+                                Err(err) => {
+                                    ctx_bg.emit(UiEvent::ErrorToast(format!(
+                                        "Sessione non salvata nel portachiavi: {err}"
+                                    )));
+                                }
                             }
                             ctx_bg.emit(UiEvent::LoginSucceeded(creds));
                         }

@@ -589,7 +589,7 @@ class TestConfluoSetup(unittest.TestCase):
                 res = mock.MagicMock()
                 res.returncode = 0
                 res.stderr = ""
-                if "hash_password" in cmd:
+                if "python3" in cmd:
                     res.stdout = "$2b$12$fakehashvalue\n"
                 else:
                     res.stdout = "UPDATE 1\n"
@@ -602,14 +602,33 @@ class TestConfluoSetup(unittest.TestCase):
 
             self.assertEqual(rc, 0)
             self.assertEqual(len(calls), 2)
-            self.assertIn("hash_password", calls[0][0])
-            self.assertIn("-p=-StrongPass123", calls[0][0])
+            self.assertIn("synapse", calls[0][0])
+            self.assertFalse(any("-StrongPass123" in arg for arg in calls[0][0]))
+            self.assertEqual(calls[0][1], "-StrongPass123")
             self.assertIn("psql", calls[1][0])
             self.assertNotIn("-c", calls[1][0])
             self.assertIn("target_user=@lorenzo:u-1.relay.getconfluo.it", calls[1][0])
             self.assertIn("pw_hash=$2b$12$fakehashvalue", calls[1][0])
             self.assertIn(":'pw_hash'", calls[1][1] or "")
             self.assertTrue(any('"event": "ready"' in line and "-StrongPass123" not in line for line in emitted))
+
+    def test_ensure_matrix_user_passes_password_via_stdin_only(self) -> None:
+        calls: list[tuple[list[str], str | None]] = []
+
+        def fake_run(cmd: list[str], **kwargs: object) -> mock.MagicMock:
+            calls.append((cmd, kwargs.get("input_text")))  # type: ignore[arg-type]
+            res = mock.MagicMock()
+            res.returncode = 0
+            res.stdout = "{}"
+            res.stderr = ""
+            return res
+
+        with mock.patch.object(setup, "run_cmd", side_effect=fake_run):
+            setup.ensure_matrix_user("lorenzo", "SuperSecretPass99!", admin=True)
+
+        self.assertEqual(len(calls), 1)
+        self.assertFalse(any("SuperSecretPass99!" in arg for arg in calls[0][0]))
+        self.assertIn("SuperSecretPass99!", calls[0][1] or "")
 
     def test_reset_matrix_password_rejects_short_password_and_missing_user(self) -> None:
         with self.assertRaises(ValueError):
@@ -623,7 +642,7 @@ class TestConfluoSetup(unittest.TestCase):
                 res = mock.MagicMock()
                 res.returncode = 0
                 res.stderr = ""
-                res.stdout = "$2b$12$fakehash\n" if "hash_password" in cmd else "UPDATE 0\n"
+                res.stdout = "$2b$12$fakehash\n" if "python3" in cmd else "UPDATE 0\n"
                 return res
 
             with mock.patch.object(setup, "BACKEND_DIR", backend), \
@@ -735,6 +754,39 @@ bridge:
             patched,
         )
         self.assertIn("    relay:\n        enabled: false\n", patched)
+
+    def test_execute_setup_hides_admin_password_unless_explicitly_requested(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            backend = Path(tmp)
+            (backend / ".env.example").write_text("MATRIX_DOMAIN=example.com\nPOSTGRES_PASSWORD=change_me\n", encoding="utf-8")
+            (backend / "data" / "synapse").mkdir(parents=True)
+            (backend / "data" / "synapse" / "homeserver.yaml").write_text(SAMPLE_HOMESERVER_YAML, encoding="utf-8")
+
+            def run_once(show_password: bool) -> str:
+                buf = io.StringIO()
+                cfg = setup.SetupConfig(
+                    domain="pc.tail.ts.net",
+                    admin_user="lorenzo",
+                    admin_password="VerySecretAdminPassword!",
+                    configure_tailscale=False,
+                    access_mode="domain",
+                    json_events=False,
+                    show_password=show_password,
+                )
+                with mock.patch.object(setup, "BACKEND_DIR", backend), \
+                        mock.patch.object(setup, "run_cmd"), \
+                        mock.patch.object(setup, "wait_for_synapse", return_value=True), \
+                        mock.patch.object(setup, "ensure_matrix_user"), \
+                        mock.patch("sys.stdout", buf):
+                    setup.execute_setup(cfg)
+                return buf.getvalue()
+
+            hidden_out = run_once(show_password=False)
+            self.assertNotIn("VerySecretAdminPassword!", hidden_out)
+            self.assertIn("--show-password", hidden_out)
+
+            shown_out = run_once(show_password=True)
+            self.assertIn("VerySecretAdminPassword!", shown_out)
 
 
 if __name__ == "__main__":

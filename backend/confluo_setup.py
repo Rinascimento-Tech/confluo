@@ -101,6 +101,7 @@ class SetupConfig:
     relay_token: str = ""
     relay_trial_expires: str = ""
     json_events: bool = False
+    show_password: bool = False
 
 
 def emit_event(json_events: bool, event_type: str, **payload: object) -> None:
@@ -895,16 +896,75 @@ def wait_for_synapse(timeout_sec: int = 90) -> bool:
     return False
 
 
+_SYNAPSE_REGISTER_USER_SCRIPT = """
+import hashlib, hmac, json, sys, urllib.error, urllib.request, yaml
+
+payload = json.loads(sys.stdin.read())
+with open("/data/homeserver.yaml", "r", encoding="utf-8") as fh:
+    cfg = yaml.safe_load(fh) or {}
+secret = cfg.get("registration_shared_secret")
+if not secret:
+    sys.stderr.write("registration_shared_secret missing in /data/homeserver.yaml\\n")
+    sys.exit(2)
+
+url = "http://localhost:8008/_synapse/admin/v1/register"
+with urllib.request.urlopen(url, timeout=15) as resp:
+    nonce = json.loads(resp.read().decode("utf-8"))["nonce"]
+
+user = str(payload["username"])
+password = str(payload["password"])
+admin = bool(payload.get("admin", False))
+mac = hmac.new(secret.encode("utf-8"), digestmod=hashlib.sha1)
+mac.update(nonce.encode("utf-8"))
+mac.update(b"\\x00")
+mac.update(user.encode("utf-8"))
+mac.update(b"\\x00")
+mac.update(password.encode("utf-8"))
+mac.update(b"\\x00")
+mac.update(b"admin" if admin else b"notadmin")
+
+body = json.dumps({
+    "nonce": nonce,
+    "username": user,
+    "password": password,
+    "admin": admin,
+    "mac": mac.hexdigest(),
+}).encode("utf-8")
+req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+try:
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        sys.stdout.write(resp.read().decode("utf-8"))
+except urllib.error.HTTPError as err:
+    detail = err.read().decode("utf-8", errors="replace")
+    if err.code == 400 and ("M_USER_IN_USE" in detail or "User ID already taken" in detail):
+        sys.stderr.write("User ID already taken\\n")
+        sys.exit(0)
+    sys.stderr.write(detail + "\\n")
+    sys.exit(1)
+""".strip()
+
+_SYNAPSE_HASH_PASSWORD_SCRIPT = """
+import sys, bcrypt, yaml
+
+password = sys.stdin.read()
+with open("/data/homeserver.yaml", "r", encoding="utf-8") as fh:
+    cfg = yaml.safe_load(fh) or {}
+pw_cfg = cfg.get("password_config") or {}
+pepper = str(pw_cfg.get("pepper") or "")
+rounds = int(cfg.get("bcrypt_rounds") or 12)
+hashed = bcrypt.hashpw((password + pepper).encode("utf-8"), bcrypt.gensalt(rounds=rounds))
+sys.stdout.write(hashed.decode("ascii") + "\\n")
+""".strip()
+
+
 def ensure_matrix_user(username: str, password: str, admin: bool = True) -> None:
-    """Crea un utente Matrix su Synapse (ignora se esiste già)."""
+    """Crea un utente Matrix su Synapse passando la password via stdin (ignora se esiste già)."""
     cmd = [
         "docker", "compose", "exec", "-T", "synapse",
-        "register_new_matrix_user", "-c", "/data/homeserver.yaml",
-        "-u", username, "-p", password,
-        "--admin" if admin else "--no-admin",
-        "http://localhost:8008",
+        "python3", "-c", _SYNAPSE_REGISTER_USER_SCRIPT,
     ]
-    res = run_cmd(cmd, check=False, capture=True)
+    stdin_payload = json.dumps({"username": username, "password": password, "admin": admin})
+    res = run_cmd(cmd, check=False, capture=True, input_text=stdin_payload)
     if res.returncode != 0 and "User ID already taken" not in (res.stderr + res.stdout):
         print(f"  Avviso creazione utente {username}: {(res.stderr or res.stdout).strip()}")
 
@@ -1185,7 +1245,10 @@ def execute_setup(cfg: SetupConfig) -> None:
     print(f"\nDati per accedere dall'app Confluo:")
     print(f"  Server:   {homeserver_url}")
     print(f"  Username: {cfg.admin_user}")
-    print(f"  Password: {cfg.admin_password}")
+    if cfg.show_password:
+        print(f"  Password: {cfg.admin_password}")
+    else:
+        print("  Password: (nascosta — usa --show-password per mostrarla)")
     if stt_public_url:
         print(f"  STT URL:  {stt_public_url}")
     if cfg.access_mode == "relay" and cfg.relay_trial_expires:
@@ -1242,6 +1305,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-tailscale", action="store_true", help="Non eseguire tailscale serve automaticamente")
     parser.add_argument("--non-interactive", action="store_true", help="Modalità senza prompt interattivi")
     parser.add_argument("--json-events", action="store_true", help="Emette eventi di stato NDJSON su stdout per i client desktop")
+    parser.add_argument(
+        "--show-password",
+        action="store_true",
+        help="Mostra la password admin in chiaro nel riepilogo finale su stdout",
+    )
     parser.add_argument("--pair", action="store_true", help="Stampa un link confluo://pair per collegare il client mobile")
     parser.add_argument(
         "--reset-password",
@@ -1287,10 +1355,11 @@ def reset_matrix_password(
     hash_res = run_cmd(
         [
             "docker", "compose", "exec", "-T", "synapse",
-            "hash_password", "-c", "/data/homeserver.yaml", f"-p={new_password}",
+            "python3", "-c", _SYNAPSE_HASH_PASSWORD_SCRIPT,
         ],
         check=False,
         capture=True,
+        input_text=new_password,
     )
     if hash_res.returncode != 0:
         detail = (hash_res.stderr or hash_res.stdout).strip()
@@ -1572,9 +1641,11 @@ def main(argv: list[str] | None = None) -> int:
             relay_token=relay_token,
             relay_trial_expires=relay_expires,
             json_events=args.json_events,
+            show_password=args.show_password,
         )
     else:
         cfg = prompt_interactive(detected_ts)
+        cfg.show_password = args.show_password
 
     execute_setup(cfg)
     return 0

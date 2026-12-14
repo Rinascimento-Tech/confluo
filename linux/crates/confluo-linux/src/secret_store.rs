@@ -12,11 +12,22 @@ const APP_ATTR: &str = "it.farnararo.confluo";
 const KIND_SESSION: &str = "matrix_session";
 const KIND_RECOVERY_KEY: &str = "recovery_key";
 
+/// Where a secret was persisted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SecretStorageBackend {
+    Keyring,
+    PlaintextFallback(PathBuf),
+}
+
 /// Native Linux Secret Service store (via `oo7`) with a `0600` XDG data fallback
 /// when no D-Bus keyring daemon is running.
 pub struct SecretStore;
 
 impl SecretStore {
+    pub fn has_plaintext_fallback() -> bool {
+        Self::fallback_path("session.json").map(|p| p.exists()).unwrap_or(false)
+            || Self::fallback_path("recovery.key").map(|p| p.exists()).unwrap_or(false)
+    }
     fn fallback_dir() -> Result<PathBuf> {
         let base = dirs::data_local_dir()
             .context("Unable to resolve XDG local data directory for secret fallback")?;
@@ -59,7 +70,7 @@ impl SecretStore {
         }
     }
 
-    pub async fn save_session(creds: &SessionCredentials) -> Result<()> {
+    pub async fn save_session(creds: &SessionCredentials) -> Result<SecretStorageBackend> {
         let payload = serde_json::to_string(creds)?;
         match oo7::Keyring::new().await {
             Ok(keyring) => {
@@ -72,6 +83,9 @@ impl SecretStore {
                 {
                     warn!("Keyring write failed ({err}), using 0600 fallback");
                     Self::write_fallback("session.json", &payload)?;
+                    return Ok(SecretStorageBackend::PlaintextFallback(Self::fallback_path(
+                        "session.json",
+                    )?));
                 } else {
                     Self::delete_fallback("session.json");
                 }
@@ -79,9 +93,12 @@ impl SecretStore {
             Err(err) => {
                 warn!("Keyring unavailable ({err}), using 0600 fallback");
                 Self::write_fallback("session.json", &payload)?;
+                return Ok(SecretStorageBackend::PlaintextFallback(Self::fallback_path(
+                    "session.json",
+                )?));
             }
         }
-        Ok(())
+        Ok(SecretStorageBackend::Keyring)
     }
 
     pub async fn load_session() -> Option<SessionCredentials> {
@@ -115,7 +132,7 @@ impl SecretStore {
         Self::delete_fallback("session.json");
     }
 
-    pub async fn save_recovery_key(key: &str) -> Result<()> {
+    pub async fn save_recovery_key(key: &str) -> Result<SecretStorageBackend> {
         match oo7::Keyring::new().await {
             Ok(keyring) => {
                 let mut attrs = HashMap::new();
@@ -127,6 +144,9 @@ impl SecretStore {
                 {
                     warn!("Keyring recovery key write failed ({err}), using 0600 fallback");
                     Self::write_fallback("recovery.key", key)?;
+                    return Ok(SecretStorageBackend::PlaintextFallback(Self::fallback_path(
+                        "recovery.key",
+                    )?));
                 } else {
                     Self::delete_fallback("recovery.key");
                 }
@@ -134,9 +154,12 @@ impl SecretStore {
             Err(err) => {
                 warn!("Keyring unavailable ({err}), using 0600 fallback");
                 Self::write_fallback("recovery.key", key)?;
+                return Ok(SecretStorageBackend::PlaintextFallback(Self::fallback_path(
+                    "recovery.key",
+                )?));
             }
         }
-        Ok(())
+        Ok(SecretStorageBackend::Keyring)
     }
 
     pub async fn load_recovery_key() -> Option<String> {
