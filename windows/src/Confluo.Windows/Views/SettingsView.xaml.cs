@@ -226,11 +226,18 @@ public sealed partial class SettingsView : UserControl
                 loginToken: tokenResult?.Token,
                 ttlSeconds: ttlSeconds);
             PairingUriBox.Text = tokenResult is not null
-                ? "Accesso diretto senza password attivo (token monouso copiato negli appunti)"
+                ? "Accesso diretto senza password attivo (token monouso copiato, si cancella dagli appunti dopo 90s)"
                 : uri;
-            var pkg = new DataPackage();
-            pkg.SetText(uri);
-            Clipboard.SetContent(pkg);
+            if (tokenResult is not null)
+            {
+                ClipboardHelper.CopySensitiveText(uri, DispatcherQueue);
+            }
+            else
+            {
+                var pkg = new DataPackage();
+                pkg.SetText(uri);
+                Clipboard.SetContent(pkg);
+            }
 
             var pngBytes = PairingUri.RenderQrPng(uri);
             using var stream = new InMemoryRandomAccessStream();

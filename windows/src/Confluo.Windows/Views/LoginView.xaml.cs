@@ -623,9 +623,7 @@ public sealed partial class LoginView : UserControl
         var result = await summaryDialog.ShowAsync();
         if (result == ContentDialogResult.Primary && !string.IsNullOrWhiteSpace(ready.PairingUri))
         {
-            var pkg = new DataPackage();
-            pkg.SetText(ready.PairingUri);
-            Clipboard.SetContent(pkg);
+            ClipboardHelper.CopySensitiveText(ready.PairingUri, DispatcherQueue);
         }
     }
 
