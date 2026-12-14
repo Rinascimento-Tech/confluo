@@ -10,7 +10,8 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import it.farnararo.confluo.ConfluoApp
-import kotlinx.coroutines.delay
+import it.farnararo.confluo.data.MatrixClientManager
+import it.farnararo.confluo.model.ScheduledMessage
 import java.util.concurrent.TimeUnit
 
 class ScheduledMessageWorker(
@@ -22,25 +23,38 @@ class ScheduledMessageWorker(
         val app = applicationContext as? ConfluoApp ?: return Result.failure()
         val scheduleId = inputData.getString(KEY_SCHEDULE_ID) ?: return Result.failure()
         val pending = app.sessionStore.loadScheduledMessages()
-        val item = pending.firstOrNull { it.id == scheduleId } ?: return Result.success()
+        val item = pending.firstOrNull { it.id == scheduleId && !it.failed } ?: return Result.success()
 
-        val manager = app.matrixManager
-        if (!manager.isLoggedIn.value) {
-            val restored = manager.tryRestoreSession()
-            if (!restored) return Result.retry()
-            delay(2000)
+        val sent = app.backgroundSync.holdSync { sendScheduled(app.matrixManager, item) }
+        return when (scheduledSendOutcome(sent, runAttemptCount)) {
+            ScheduledSendOutcome.SENT -> {
+                val remaining = app.sessionStore.loadScheduledMessages().filterNot { it.id == scheduleId }
+                app.sessionStore.saveScheduledMessages(remaining)
+                Result.success()
+            }
+            ScheduledSendOutcome.RETRY -> Result.retry()
+            ScheduledSendOutcome.GIVE_UP -> {
+                app.sessionStore.saveScheduledMessages(app.sessionStore.loadScheduledMessages().markedFailed(scheduleId))
+                showScheduledMessageFailedNotification(app, item)
+                Result.failure()
+            }
         }
+    }
 
-        val sent = manager.sendTextToRoom(item.roomId, item.text, item.replyToEventId)
-        if (!sent) return Result.retry()
-
-        val remaining = app.sessionStore.loadScheduledMessages().filterNot { it.id == scheduleId }
-        app.sessionStore.saveScheduledMessages(remaining)
-        return Result.success()
+    private suspend fun sendScheduled(manager: MatrixClientManager, item: ScheduledMessage): Boolean {
+        val startedSyncHere = if (!manager.isLoggedIn.value) {
+            if (!manager.tryRestoreSession()) return false
+            true
+        } else {
+            manager.resumeSyncIfPaused()
+        }
+        if (startedSyncHere) manager.awaitFreshRooms(FRESH_ROOMS_TIMEOUT_MS)
+        return manager.sendTextToRoom(item.roomId, item.text, item.replyToEventId)
     }
 
     companion object {
         private const val KEY_SCHEDULE_ID = "schedule_id"
+        private const val FRESH_ROOMS_TIMEOUT_MS = 20_000L
         private fun uniqueName(id: String) = "confluo_sched_$id"
 
         fun enqueue(context: Context, scheduleId: String, scheduledAtMs: Long) {

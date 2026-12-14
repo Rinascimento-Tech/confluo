@@ -95,6 +95,7 @@ import org.matrix.rustcomponents.sdk.RoomListServiceState
 import org.matrix.rustcomponents.sdk.RoomListServiceStateListener
 import org.matrix.rustcomponents.sdk.RoomPreset
 import org.matrix.rustcomponents.sdk.RoomVisibility
+import org.matrix.rustcomponents.sdk.SendHandle
 import org.matrix.rustcomponents.sdk.Session
 import org.matrix.rustcomponents.sdk.SlidingSyncVersion
 import org.matrix.rustcomponents.sdk.SlidingSyncVersionBuilder
@@ -2909,7 +2910,7 @@ class MatrixClientManager(
         return null to "In risposta a un messaggio"
     }
 
-    suspend fun sendText(timeline: Timeline, text: String, replyToEventId: String?) {
+    suspend fun sendText(timeline: Timeline, text: String, replyToEventId: String?): SendHandle =
         withContext(Dispatchers.IO) {
             val content = messageEventContentFromMarkdown(text)
             if (replyToEventId != null) {
@@ -2918,19 +2919,13 @@ class MatrixClientManager(
                 timeline.send(content)
             }
         }
-    }
 
     suspend fun sendTextToRoom(roomId: String, text: String, replyToEventId: String? = null): Boolean =
         withContext(Dispatchers.IO) {
             val room = getRoom(roomId) ?: return@withContext false
-            runCatching {
-                val timeline = room.timeline()
-                try {
-                    sendText(timeline, text, replyToEventId)
-                    true
-                } finally {
-                    timeline.close()
-                }
+            runCatchingUnlessCancelled {
+                room.enableSendQueue(true)
+                room.sendAndConfirmDelivery { timeline -> sendText(timeline, text, replyToEventId) }
             }.getOrDefault(false)
         }
 

@@ -697,8 +697,8 @@ fun ChatScreen(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Programmato · ${formatMessageTime(sched.scheduledAtMs)}",
-                                        color = ConfluoPrimary,
+                                        text = scheduledMessageStatus(sched, formatMessageTime(sched.scheduledAtMs)),
+                                        color = if (sched.failed) ConfluoError else ConfluoPrimary,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
                                     )
