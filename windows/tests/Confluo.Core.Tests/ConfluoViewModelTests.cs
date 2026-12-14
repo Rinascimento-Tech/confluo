@@ -8,7 +8,7 @@ namespace Confluo.Core.Tests;
 
 public sealed class ConfluoViewModelTests
 {
-    private sealed class InMemoryCredentialStore : ICredentialStore
+    internal sealed class InMemoryCredentialStore : ICredentialStore
     {
         public SessionCredentials? Stored { get; private set; }
 
@@ -28,7 +28,7 @@ public sealed class ConfluoViewModelTests
         }
     }
 
-    private sealed class FakeMatrixClient : IMatrixClient
+    internal sealed class FakeMatrixClient : IMatrixClient
     {
         public SessionCredentials? CurrentSession { get; private set; }
         public List<(string RoomId, string Body)> SentMessages { get; } = new();

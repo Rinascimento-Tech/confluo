@@ -2,7 +2,7 @@ import XCTest
 @testable import ConfluoCore
 
 /// Lightweight mock Matrix session for deterministic `ConfluoStore` tests.
-private actor MockMatrixSession: MatrixSessionProtocol {
+actor MockMatrixSession: MatrixSessionProtocol {
     var storedCredentials: SessionCredentials?
     var sentMessages: [(roomId: String, body: String)] = []
     var taggedRooms: [(roomId: String, tag: String, added: Bool)] = []

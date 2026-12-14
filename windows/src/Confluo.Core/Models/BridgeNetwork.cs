@@ -621,7 +621,8 @@ public sealed record RoomSyncUpdate(
     ChatRoomSummary Summary,
     IReadOnlyList<ChatMessage> TimelineMessages,
     string? PrevBatchToken,
-    IReadOnlyList<string> TypingUserIds);
+    IReadOnlyList<string> TypingUserIds,
+    bool HasRoomTags = true);
 
 public sealed record SyncResult(
     string NextBatch,

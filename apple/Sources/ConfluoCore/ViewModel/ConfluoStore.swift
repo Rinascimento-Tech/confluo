@@ -92,6 +92,10 @@ public final class ConfluoStore {
     /// Optional callback invoked when a new incoming message arrives during live sync.
     public var onNewIncomingMessage: (@MainActor (ChatRoomSummary, ChatMessage) -> Void)?
 
+    /// Optional callback invoked instead of `onNewIncomingMessage` when one sync batch would notify
+    /// more than `NotificationPolicy.batchCollapseThreshold` messages; receives the message count.
+    public var onIncomingMessagesCollapsed: (@MainActor (Int) -> Void)?
+
     /// Optional callback invoked immediately when a room is opened or marked as read so the
     /// host app can dismiss delivered system notifications for that room without waiting for sync.
     public var onRoomRead: (@MainActor (String) -> Void)?
@@ -102,6 +106,8 @@ public final class ConfluoStore {
     private let credentialStore: any CredentialStoreProtocol
     private let sttClient = SttClient()
     private let optimisticReadTracker = OptimisticReadTracker()
+    private let clock: () -> Date
+    private let bridgeSyncTracker: BridgeSyncTracker
     private var syncTask: Task<Void, Never>?
     private var nextBatchToken: String?
     private var directRoomIds: Set<String> = []
@@ -121,10 +127,13 @@ public final class ConfluoStore {
 
     public init(
         client: any MatrixSessionProtocol = MatrixHTTPClient(),
-        credentialStore: any CredentialStoreProtocol = KeychainStore()
+        credentialStore: any CredentialStoreProtocol = KeychainStore(),
+        clock: @escaping () -> Date = Date.init
     ) {
         self.client = client
         self.credentialStore = credentialStore
+        self.clock = clock
+        self.bridgeSyncTracker = BridgeSyncTracker(clock: clock)
         if UserDefaults.standard.object(forKey: Self.notificationsKey) == nil {
             self.notificationsEnabled = true
         } else {
@@ -464,6 +473,7 @@ public final class ConfluoStore {
         ownBridgeGhostIds = []
         confirmedOwnCustomGhosts = []
         optimisticReadTracker.clearAll()
+        bridgeSyncTracker.clear()
         transcriptionsByEventId = [:]
         transcribingEventIds = []
         transcriptionErrorsByEventId = [:]
@@ -550,6 +560,8 @@ public final class ConfluoStore {
         let ownUserId = credentials?.userId ?? ""
 
         var pendingNotifications: [(String, ChatMessage)] = []
+        var notificationCandidates: [NotificationCandidate] = []
+        var newBridgeRoomsByNetwork: [BridgeNetwork: Int] = [:]
         for update in batch.joinedRooms {
             if isRoomHiddenLeaving(update.roomId) {
                 continue
@@ -729,12 +741,23 @@ public final class ConfluoStore {
                 rooms.append(summary)
             }
 
-            if notificationsEnabled, summary.isConversation, summary.id != activeRoomId {
-                for incoming in newIncoming {
-                    pendingNotifications.append((summary.id, incoming))
-                }
+            let isNewRoom = existing == nil
+            if !isInitialSync && NotificationPolicy.isNewBridgeConversation(summary, isNewRoom: isNewRoom) {
+                newBridgeRoomsByNetwork[summary.network, default: 0] += 1
+            }
+            if notificationsEnabled && !newIncoming.isEmpty {
+                notificationCandidates.append(
+                    NotificationCandidate(room: summary, isNewRoom: isNewRoom, messages: newIncoming)
+                )
             }
         }
+
+        if !isInitialSync {
+            bridgeSyncTracker.recordNewRooms(newBridgeRoomsByNetwork, disconnectedNetworks: disconnectedNetworks)
+        }
+        pendingNotifications.append(
+            contentsOf: notifiableMessages(notificationCandidates, newBridgeRoomsByNetwork: newBridgeRoomsByNetwork)
+        )
 
         refreshOwnBridgeGhosts()
 
@@ -752,6 +775,7 @@ public final class ConfluoStore {
 
         if !pendingNotifications.isEmpty {
             let domain = credentials?.homeserverDomain ?? ""
+            var deliverable: [(ChatRoomSummary, ChatMessage)] = []
             for (roomId, incoming) in pendingNotifications {
                 let isOwnGhost = ownBridgeGhostIds.contains(incoming.senderId) ||
                     BridgeNetworkDetector.isOwnCustomBridgeGhost(
@@ -760,12 +784,51 @@ public final class ConfluoStore {
                         homeserverDomain: domain
                     )
                 if !isOwnGhost, let summary = rooms.first(where: { $0.id == roomId }) {
-                    onNewIncomingMessage?(summary, incoming)
+                    deliverable.append((summary, incoming))
                 }
             }
+            deliverNotifications(deliverable)
         }
 
         processSourceWizardSync()
+    }
+
+    private func notifiableMessages(
+        _ candidates: [NotificationCandidate],
+        newBridgeRoomsByNetwork: [BridgeNetwork: Int]
+    ) -> [(String, ChatMessage)] {
+        let now = clock()
+        var notifiable: [(String, ChatMessage)] = []
+        for candidate in candidates {
+            let isBridgeBurst = bridgeSyncTracker.isBurst(
+                candidate.room.network,
+                networkChatCount: { network in
+                    self.rooms.filter { $0.isConversation && $0.network == network }.count
+                },
+                isNewRoom: candidate.isNewRoom,
+                newRoomsInBatch: newBridgeRoomsByNetwork[candidate.room.network] ?? 0
+            )
+            for message in candidate.messages where NotificationPolicy.shouldNotify(
+                room: candidate.room,
+                message: message,
+                openRoomId: activeRoomId,
+                isBridgeBurst: isBridgeBurst,
+                now: now
+            ) {
+                notifiable.append((candidate.room.id, message))
+            }
+        }
+        return notifiable
+    }
+
+    private func deliverNotifications(_ deliverable: [(ChatRoomSummary, ChatMessage)]) {
+        if NotificationPolicy.shouldCollapse(notificationCount: deliverable.count) {
+            onIncomingMessagesCollapsed?(deliverable.count)
+            return
+        }
+        for (summary, incoming) in deliverable {
+            onNewIncomingMessage?(summary, incoming)
+        }
     }
 
     private func refreshOwnBridgeGhosts() {
@@ -1224,7 +1287,8 @@ public final class ConfluoStore {
     }
 
     public func sendSourceBackgroundSync() async {
-        guard let roomId = sourceWizardState?.roomId else { return }
+        guard let wizard = sourceWizardState, let roomId = wizard.roomId else { return }
+        bridgeSyncTracker.markSyncing(wizard.network)
         _ = try? await client.sendText(
             roomId: roomId,
             body: "sync",
@@ -1367,6 +1431,7 @@ public final class ConfluoStore {
         case .loginSuccess(let accountLabel):
             wizardIgnoredMsgIds.insert(latest.id)
             markNetworkReconnected(current.network)
+            bridgeSyncTracker.markSyncing(current.network)
             sourceWizardState?.step = .success(accountLabel: accountLabel)
         case .logoutSuccess:
             wizardIgnoredMsgIds.insert(latest.id)
@@ -1453,6 +1518,7 @@ public final class ConfluoStore {
     /// for non-AI bridges) and leaves + forgets them on the homeserver in the background.
     public func clearNetworkChats(for network: BridgeNetwork) {
         cleanupTasksByNetwork.removeValue(forKey: network)?.cancel()
+        bridgeSyncTracker.forget(network)
 
         let toRemove = rooms
             .filter { room in
