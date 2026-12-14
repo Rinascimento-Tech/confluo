@@ -1008,8 +1008,8 @@ public sealed partial class ConfluoViewModel : ObservableObject, IDisposable
             UpdateTypingText(room.Id);
         });
 
-        if (!_messagesByRoom.TryGetValue(room.Id, out var cached) || cached.Count < InitialHistoryTargetVisible)
-            && !_reachedHistoryStartRooms.Contains(room.Id)
+        if ((!_messagesByRoom.TryGetValue(room.Id, out var cached) || cached.Count < InitialHistoryTargetVisible)
+            && !_reachedHistoryStartRooms.Contains(room.Id))
         {
             await EnsureInitialHistoryAsync(room.Id, cancellationToken);
         }
