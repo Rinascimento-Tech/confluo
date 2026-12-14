@@ -845,10 +845,26 @@ impl MainWindow {
                 mut messages,
                 prev_batch,
             } => {
+                let (was_active, old_upper, old_value, was_at_bottom) = {
+                    let data = self.ctx.data.lock().unwrap();
+                    let active = data.selected_room_id.as_deref() == Some(room_id.as_str());
+                    let adj = self.messages_scroll.vadjustment();
+                    let upper = adj.upper();
+                    let page = adj.page_size();
+                    let val = adj.value();
+                    let at_bottom = upper <= page + 1.0 || (val + page) >= (upper - 24.0);
+                    (active, upper, val, at_bottom)
+                };
                 {
                     let mut data = self.ctx.data.lock().unwrap();
-                    if let Some(pb) = prev_batch {
-                        data.prev_batches.insert(room_id.clone(), pb);
+                    let prev_existing = data.prev_batches.get(&room_id).cloned();
+                    match prev_batch {
+                        Some(pb) if !pb.is_empty() && Some(&pb) != prev_existing.as_ref() && !messages.is_empty() => {
+                            data.prev_batches.insert(room_id.clone(), pb);
+                        }
+                        _ => {
+                            data.prev_batches.remove(&room_id);
+                        }
                     }
                     {
                         let entry = data.timelines.entry(room_id.clone()).or_default();
@@ -864,7 +880,19 @@ impl MainWindow {
                     }
                     data.refresh_own_bridge_ghosts();
                 }
-                self.render_active_chat_with_scroll(false);
+                if was_active {
+                    if was_at_bottom {
+                        self.render_active_chat_with_scroll(true);
+                    } else {
+                        self.render_active_chat_with_scroll(false);
+                        let scroll = self.messages_scroll.clone();
+                        gtk4::glib::idle_add_local_once(move || {
+                            let adj = scroll.vadjustment();
+                            let delta = (adj.upper() - old_upper).max(0.0);
+                            adj.set_value(old_value + delta);
+                        });
+                    }
+                }
             }
             UiEvent::UserSearchResults(hits) => {
                 if let Some(ref list) = *self.search_results_list.borrow() {
@@ -1496,6 +1524,7 @@ impl MainWindow {
         self.context_banner.set_visible(false);
         self.render_room_list();
         self.render_active_chat();
+        self.ensure_initial_history_for_room(room_id);
 
         if should_mark_read {
             if let (Some(creds), Some(ev_id)) = (creds, last_event_id) {
@@ -2618,6 +2647,56 @@ impl MainWindow {
         });
     }
 
+    fn ensure_initial_history_for_room(&self, room_id: &str) {
+        const INITIAL_TARGET_VISIBLE: usize = 50;
+        const MAX_ROUNDS: usize = 4;
+        let (creds, initial_count, initial_prev) = {
+            let data = self.ctx.data.lock().unwrap();
+            let count = data.timelines.get(room_id).map(|v| v.len()).unwrap_or(0);
+            let pb = data.prev_batches.get(room_id).cloned();
+            (data.credentials.clone(), count, pb)
+        };
+        let (Some(creds), Some(mut from)) = (creds, initial_prev) else {
+            return;
+        };
+        if initial_count >= INITIAL_TARGET_VISIBLE {
+            return;
+        }
+        let ctx_bg = self.ctx.clone();
+        let rid = room_id.to_string();
+        self.ctx.runtime.spawn(async move {
+            let mut loaded_total = initial_count;
+            for _ in 0..MAX_ROUNDS {
+                if loaded_total >= INITIAL_TARGET_VISIBLE {
+                    break;
+                }
+                match ctx_bg.matrix.paginate_messages(&creds, &rid, &from, 50).await {
+                    Ok((messages, next_prev)) => {
+                        let count = messages.len();
+                        let should_stop = count == 0
+                            || next_prev.as_deref().map(|p| p.is_empty() || p == from.as_str()).unwrap_or(true);
+                        let next_token = next_prev.clone();
+                        ctx_bg.emit(UiEvent::OlderMessagesLoaded {
+                            room_id: rid.clone(),
+                            messages,
+                            prev_batch: next_prev,
+                        });
+                        loaded_total += count;
+                        if should_stop {
+                            break;
+                        }
+                        if let Some(pb) = next_token {
+                            from = pb;
+                        } else {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+    }
+
     fn paginate_current_room(&self) {
         let (creds, room_id, prev_batch) = {
             let data = self.ctx.data.lock().unwrap();
@@ -2630,7 +2709,7 @@ impl MainWindow {
         };
         let ctx_bg = self.ctx.clone();
         self.ctx.runtime.spawn(async move {
-            match ctx_bg.matrix.paginate_messages(&creds, &room_id, &from, 30).await {
+            match ctx_bg.matrix.paginate_messages(&creds, &room_id, &from, 50).await {
                 Ok((messages, prev_batch)) => {
                     ctx_bg.emit(UiEvent::OlderMessagesLoaded {
                         room_id,

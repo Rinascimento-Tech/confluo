@@ -141,7 +141,19 @@ public sealed partial class MainWindow : Window
 
     private void ActiveMessages_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        if (e.Action == NotifyCollectionChangedAction.Add && _viewModel.ActiveMessages.Count > 0)
+        if (_viewModel.ActiveMessages.Count == 0)
+        {
+            return;
+        }
+        if (e.Action == NotifyCollectionChangedAction.Reset)
+        {
+            var last = _viewModel.ActiveMessages[^1];
+            DispatcherQueue.TryEnqueue(() => MessagesListView.ScrollIntoView(last));
+            return;
+        }
+        if (e.Action == NotifyCollectionChangedAction.Add &&
+            e.NewItems is not null &&
+            e.NewStartingIndex + e.NewItems.Count >= _viewModel.ActiveMessages.Count)
         {
             MessagesListView.ScrollIntoView(_viewModel.ActiveMessages[^1]);
         }

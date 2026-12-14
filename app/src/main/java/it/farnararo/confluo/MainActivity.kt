@@ -582,6 +582,9 @@ private fun ConfluoRootContent(
                 editingGroup?.roomIds?.toSet().orEmpty() + roomId
             }
 
+            val isPaginatingHistory by vm.isPaginatingHistory.collectAsState()
+            val reachedTimelineStart by vm.reachedTimelineStart.collectAsState()
+
             ChatScreen(
                 room = roomSummary,
                 messages = messages,
@@ -628,6 +631,8 @@ private fun ConfluoRootContent(
                 },
                 onBack = leaveChat,
                 onPaginateBackwards = vm::paginateBackwards,
+                isPaginatingHistory = isPaginatingHistory,
+                reachedTimelineStart = reachedTimelineStart,
                 onSendMessage = { text, onFailed -> vm.sendMessage(text, onFailed) },
                 onSendImage = vm::sendImageFromUri,
                 onSendFile = vm::sendFileFromUri,

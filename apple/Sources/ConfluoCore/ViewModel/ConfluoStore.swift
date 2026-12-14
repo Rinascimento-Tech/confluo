@@ -942,22 +942,48 @@ public final class ConfluoStore {
             }
         }
 
-        if (messagesByRoom[roomId]?.count ?? 0) < 15 {
+        if (messagesByRoom[roomId]?.count ?? 0) < 50 && !reachedHistoryStartRooms.contains(roomId) {
             Task {
-                await loadMoreMessages(for: roomId)
+                await ensureInitialHistory(for: roomId)
+            }
+        }
+    }
+
+    public var reachedHistoryStartRooms: Set<String> = []
+
+    public func ensureInitialHistory(for roomId: String, targetCount: Int = 50, maxRounds: Int = 4) async {
+        var rounds = 0
+        while rounds < maxRounds,
+              !reachedHistoryStartRooms.contains(roomId),
+              (messagesByRoom[roomId]?.count ?? 0) < targetCount {
+            let beforeCount = messagesByRoom[roomId]?.count ?? 0
+            await loadMoreMessages(for: roomId)
+            rounds += 1
+            if reachedHistoryStartRooms.contains(roomId) {
+                break
+            }
+            let afterCount = messagesByRoom[roomId]?.count ?? 0
+            if afterCount == beforeCount && prevBatchByRoom[roomId] == nil {
+                break
             }
         }
     }
 
     public func loadMoreMessages(for roomId: String) async {
-        guard !isLoadingHistory else { return }
+        guard !isLoadingHistory, !reachedHistoryStartRooms.contains(roomId) else { return }
         isLoadingHistory = true
         defer { isLoadingHistory = false }
 
         do {
-            let page = try await client.loadMessages(roomId: roomId, from: prevBatchByRoom[roomId], limit: 40)
-            if let nextPrev = page.prevBatch {
+            let previousToken = prevBatchByRoom[roomId]
+            let page = try await client.loadMessages(roomId: roomId, from: previousToken, limit: 50)
+            if let nextPrev = page.prevBatch, !nextPrev.isEmpty, nextPrev != previousToken {
                 prevBatchByRoom[roomId] = nextPrev
+            } else {
+                reachedHistoryStartRooms.insert(roomId)
+            }
+            if page.messages.isEmpty {
+                reachedHistoryStartRooms.insert(roomId)
             }
             var existing = messagesByRoom[roomId] ?? []
             let existingIds = Set(existing.map(\.id))
