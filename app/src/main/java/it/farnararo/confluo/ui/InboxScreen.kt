@@ -93,7 +93,7 @@ import it.farnararo.confluo.model.UserSearchHit
 import it.farnararo.confluo.model.contactRoomIds
 import it.farnararo.confluo.ui.components.AvatarWithNetworkBadge
 import it.farnararo.confluo.ui.components.MergeChatsDialog
-import it.farnararo.confluo.ui.components.NetworkPill
+import it.farnararo.confluo.ui.components.NetworkLogo
 import it.farnararo.confluo.ui.components.ScheduleTimeDialog
 import it.farnararo.confluo.ui.components.UnmergeConfirmDialog
 import it.farnararo.confluo.ui.components.UserAvatar
@@ -1063,11 +1063,12 @@ private fun RoomRow(
                     )
                     if (room.isMerged) {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(end = 6.dp),
                         ) {
-                            room.mergedRooms.map { it.network }.distinct().take(3).forEach { net ->
-                                NetworkPill(network = net)
+                            room.mergedRooms.map { it.network }.distinct().take(4).forEach { net ->
+                                NetworkLogo(network = net, size = 18.dp)
                             }
                         }
                     }
