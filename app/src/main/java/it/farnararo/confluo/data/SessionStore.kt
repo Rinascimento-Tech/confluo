@@ -340,6 +340,9 @@ class SessionStore(private val context: Context) {
         }
     }
 
+    suspend fun isAppLockEnabled(): Boolean =
+        context.dataStore.data.first()[KEY_APP_LOCK_ENABLED] ?: false
+
     suspend fun setAppLockEnabled(enabled: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[KEY_APP_LOCK_ENABLED] = enabled

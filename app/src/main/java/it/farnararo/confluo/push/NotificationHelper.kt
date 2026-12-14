@@ -118,7 +118,7 @@ object NotificationHelper {
         )
     }
 
-    private fun applyNotificationAction(app: ConfluoApp, action: UnreadNotificationAction) {
+    private suspend fun applyNotificationAction(app: ConfluoApp, action: UnreadNotificationAction) {
         when (action) {
             UnreadNotificationAction.NoOp -> Unit
             UnreadNotificationAction.Cancel -> {
@@ -132,6 +132,7 @@ object NotificationHelper {
                     "${action.totalUnread} nuovi messaggi in ${action.unreadRoomCount} chat"
                 }
                 val body = top.lastMessage.ifBlank { "Nuovo messaggio" }
+                val appLockEnabled = app.sessionStore.isAppLockEnabled()
                 showMessageNotification(
                     context = app,
                     notificationId = MESSAGE_NOTIFICATION_ID,
@@ -142,6 +143,7 @@ object NotificationHelper {
                     extraRoomId = top.id,
                     silent = action.silent,
                     badgeCount = action.totalUnread,
+                    appLockEnabled = appLockEnabled,
                 )
             }
         }
@@ -173,6 +175,8 @@ object NotificationHelper {
         extraRoomId: String? = roomId,
         silent: Boolean = false,
         badgeCount: Int? = null,
+        appLockEnabled: Boolean = false,
+        isReminder: Boolean = false,
     ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
@@ -195,11 +199,28 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
+        val content = buildNotificationContent(
+            title = title,
+            body = body,
+            unreadCount = badgeCount ?: 1,
+            appLockEnabled = appLockEnabled,
+            isReminder = isReminder,
+        )
+        val publicNotification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.sym_action_chat)
+            .setContentTitle(content.publicTitle)
+            .setContentText(content.publicBody)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .build()
+
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.sym_action_chat)
-            .setContentTitle(title)
-            .setContentText(body)
+            .setContentTitle(content.title)
+            .setContentText(content.body)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(content.visibility)
+            .setPublicVersion(publicNotification)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
         if (silent) {
@@ -222,6 +243,7 @@ object NotificationHelper {
         roomId: String,
         roomName: String,
         previewText: String,
+        appLockEnabled: Boolean = false,
     ) {
         createChannel(context)
         val notifId = 2000 + (reminderId.hashCode() and 0x0FFF)
@@ -231,6 +253,47 @@ object NotificationHelper {
             title = "Promemoria: $roomName",
             body = previewText.ifBlank { "Apri la chat per rispondere" },
             roomId = roomId,
+            appLockEnabled = appLockEnabled,
+            isReminder = true,
+        )
+    }
+}
+
+internal data class NotificationContent(
+    val title: String,
+    val body: String,
+    val publicTitle: String,
+    val publicBody: String,
+    val visibility: Int,
+)
+
+internal fun buildNotificationContent(
+    title: String,
+    body: String,
+    unreadCount: Int,
+    appLockEnabled: Boolean,
+    isReminder: Boolean = false,
+): NotificationContent {
+    val genericBody = when {
+        isReminder -> "Nuovo promemoria"
+        unreadCount > 1 -> "$unreadCount nuovi messaggi"
+        else -> "Nuovo messaggio"
+    }
+    return if (appLockEnabled) {
+        NotificationContent(
+            title = "Confluo",
+            body = genericBody,
+            publicTitle = "Confluo",
+            publicBody = genericBody,
+            visibility = NotificationCompat.VISIBILITY_PRIVATE,
+        )
+    } else {
+        NotificationContent(
+            title = title,
+            body = body,
+            publicTitle = "Confluo",
+            publicBody = genericBody,
+            visibility = NotificationCompat.VISIBILITY_PRIVATE,
         )
     }
 }
