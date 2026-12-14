@@ -48,6 +48,7 @@ pub struct SyncBatch {
     pub invited_room_ids: Vec<String>,
     pub left_room_ids: Vec<String>,
     pub tagged_room_ids: HashSet<String>,
+    pub merged_chats_payload: Option<crate::merged_chats::MergedChatsPayload>,
 }
 
 /// Normalize a user-supplied homeserver input into a clean `http://` or `https://` base URL.
@@ -289,6 +290,50 @@ impl MatrixHttpClient {
             .and_then(|v| v.as_str())
             .unwrap_or_default()
             .to_string())
+    }
+
+    pub async fn get_merged_chats_account_data(
+        &self,
+        creds: &SessionCredentials,
+    ) -> Result<Option<crate::merged_chats::MergedChatsPayload>, MatrixError> {
+        let base = normalize_homeserver_url(&creds.homeserver)?;
+        let url = format!(
+            "{base}/_matrix/client/v3/user/{}/account_data/{}",
+            encode_segment(&creds.user_id),
+            encode_segment(crate::merged_chats::MERGED_CHATS_ACCOUNT_DATA_TYPE),
+        );
+        let resp = self
+            .client
+            .get(&url)
+            .header("Authorization", Self::auth_header(creds))
+            .send()
+            .await?;
+        if resp.status().as_u16() == 404 {
+            return Ok(None);
+        }
+        let data = Self::parse_json_response(resp).await?;
+        let payload = serde_json::from_value::<crate::merged_chats::MergedChatsPayload>(data)
+            .map_err(|e| MatrixError::Parse(e.to_string()))?;
+        Ok(Some(payload))
+    }
+
+    pub async fn put_merged_chats_account_data(
+        &self,
+        creds: &SessionCredentials,
+        payload: &crate::merged_chats::MergedChatsPayload,
+    ) -> Result<(), MatrixError> {
+        let base = normalize_homeserver_url(&creds.homeserver)?;
+        let url = format!(
+            "{base}/_matrix/client/v3/user/{}/account_data/{}",
+            encode_segment(&creds.user_id),
+            encode_segment(crate::merged_chats::MERGED_CHATS_ACCOUNT_DATA_TYPE),
+        );
+        let body = serde_json::to_value(payload)
+            .map_err(|e| MatrixError::Parse(e.to_string()))?;
+        let _ = self
+            .send_json_with_rate_limit_retry(reqwest::Method::PUT, &url, creds, &body)
+            .await?;
+        Ok(())
     }
 
     fn auth_header(creds: &SessionCredentials) -> String {
@@ -1237,6 +1282,8 @@ pub fn parse_sync_response(data: &Value, self_user_id: &str) -> Result<SyncBatch
         batch.left_room_ids = leaves.keys().cloned().collect();
     }
 
+    batch.merged_chats_payload = crate::merged_chats::extract_merged_chats_from_sync(data);
+
     let Some(joined) = data
         .get("rooms")
         .and_then(|r| r.get("join"))
@@ -1483,6 +1530,9 @@ pub fn parse_sync_response(data: &Value, self_user_id: &str) -> Result<SyncBatch
             member_user_ids: member_ids,
             joined_members_count: joined_count,
             is_whatsapp_status,
+            merged_group_id: None,
+            merged_room_ids: Vec::new(),
+            merged_networks: Vec::new(),
         });
     }
 
