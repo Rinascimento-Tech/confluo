@@ -365,6 +365,7 @@ func (s *Store) pruneStaleLocked(now time.Time, neverConnectedTTL, expiredTTL ti
 		}
 		if acc.LastConnectedAt.IsZero() && acc.PaidUntil.IsZero() && neverConnectedTTL > 0 && now.Sub(acc.CreatedAt) > neverConnectedTTL {
 			delete(s.accounts, slug)
+			delete(s.lastConnectedPersisted, slug)
 			removed = append(removed, slug)
 			continue
 		}
@@ -375,6 +376,7 @@ func (s *Store) pruneStaleLocked(now time.Time, neverConnectedTTL, expiredTTL ti
 			}
 			if now.Sub(expiredAt) > expiredTTL {
 				delete(s.accounts, slug)
+				delete(s.lastConnectedPersisted, slug)
 				removed = append(removed, slug)
 			}
 		}
@@ -473,6 +475,7 @@ func (s *Store) Delete(slug string) (Account, error) {
 		s.accounts[slug] = acc
 		return Account{}, err
 	}
+	delete(s.lastConnectedPersisted, slug)
 	return acc, nil
 }
 
