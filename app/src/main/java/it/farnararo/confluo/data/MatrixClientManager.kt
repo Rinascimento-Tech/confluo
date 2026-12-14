@@ -2774,35 +2774,33 @@ class MatrixClientManager(
             }.getOrDefault(false)
         }
 
-    suspend fun editMessage(roomId: String, eventId: String, newText: String) {
+    suspend fun editMessage(roomId: String, eventId: String, newText: String): Result<Unit> =
         withContext(Dispatchers.IO) {
-            val room = getRoom(roomId) ?: return@withContext
-            val content = messageEventContentFromMarkdown(newText)
-            runCatching { room.edit(eventId, content) }
+            runCatchingUnlessCancelled {
+                val room = checkNotNull(getRoom(roomId)) { "Room $roomId not found" }
+                room.edit(eventId, messageEventContentFromMarkdown(newText))
+            }
         }
-    }
 
-    suspend fun redactMessage(timeline: Timeline, eventId: String) {
+    suspend fun redactMessage(timeline: Timeline, eventId: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             syncRetryJob?.cancel()
             syncRetryJob = null
             syncRetryCount = 0
-            runCatching {
+            runCatchingUnlessCancelled {
                 timeline.redactEvent(EventOrTransactionId.EventId(eventId), null)
             }
         }
-    }
 
-    suspend fun toggleReaction(timeline: Timeline, eventId: String, emoji: String) {
+    suspend fun toggleReaction(timeline: Timeline, eventId: String, emoji: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             syncRetryJob?.cancel()
             syncRetryJob = null
             syncRetryCount = 0
-            runCatching {
+            runCatchingUnlessCancelled {
                 timeline.toggleReaction(EventOrTransactionId.EventId(eventId), emoji)
-            }
+            }.map { }
         }
-    }
 
     suspend fun sendImageFile(timeline: Timeline, file: File, mimeType: String?) {
         withContext(Dispatchers.IO) {
