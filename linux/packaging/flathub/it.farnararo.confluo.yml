@@ -30,6 +30,6 @@ modules:
       - install -Dm644 LICENSE /app/share/licenses/confluo/LICENSE
     sources:
       - type: archive
-        url: https://github.com/getconfluo/confluo/archive/refs/tags/v1.0.5.tar.gz
-        sha256: REPLACE_WITH_RELEASE_TARBALL_SHA256
+        url: https://github.com/getconfluo/confluo/archive/refs/tags/v1.0.10.tar.gz
+        sha256: ff0b645bebb7d96cb007012bff0bab7a83bee2cfb6941fea77d4b21c0adc094e
       - cargo-sources.json
