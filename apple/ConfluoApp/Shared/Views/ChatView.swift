@@ -962,6 +962,12 @@ private struct MediaAttachmentBubbleView: View {
     @State private var loadError: String?
     @State private var player: AVPlayer?
     @State private var isPlayingAudio: Bool = false
+    @State private var audioCurrentTime: Double = 0
+    @State private var audioDuration: Double = 0
+    @State private var playbackSpeed: VoicePlaybackSpeed = .x1
+    @State private var timeObserverToken: Any?
+    @State private var endObserver: NSObjectProtocol?
+    @State private var downloadTask: Task<Void, Never>?
 
     private var caption: String? {
         let trimmed = message.body.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1023,9 +1029,13 @@ private struct MediaAttachmentBubbleView: View {
             }
         }
         .onDisappear {
+            downloadTask?.cancel()
+            downloadTask = nil
+            cleanupAudioObservers()
             player?.pause()
             player = nil
             isPlayingAudio = false
+            ActiveVoicePlaybackCoordinator.shared.releaseFocus(id: message.id)
         }
     }
 
@@ -1135,21 +1145,20 @@ private struct MediaAttachmentBubbleView: View {
 
     @ViewBuilder
     private var audioContent: some View {
-        HStack(spacing: 10) {
-            Button {
-                if let player {
-                    if isPlayingAudio {
-                        player.pause()
-                        isPlayingAudio = false
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Button {
+                    if let player {
+                        if isPlayingAudio {
+                            pauseAudioPlayer()
+                        } else {
+                            resumeAudioPlayer(player)
+                        }
                     } else {
-                        player.play()
-                        isPlayingAudio = true
+                        downloadTask?.cancel()
+                        downloadTask = Task { await downloadIfNeeded(autoPlay: true) }
                     }
-                } else {
-                    Task { await downloadIfNeeded(autoPlay: true) }
-                }
-            } label: {
-                HStack(spacing: 8) {
+                } label: {
                     if isLoading {
                         ProgressView().controlSize(.small)
                     } else {
@@ -1157,35 +1166,72 @@ private struct MediaAttachmentBubbleView: View {
                             .font(.title2)
                             .foregroundStyle(message.isOwn ? .white : ConfluoColors.primaryBright)
                     }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(isLoading ? "Download audio..." : (isPlayingAudio ? "Pausa audio" : "Ascolta audio"))
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(message.isOwn ? .white : ConfluoColors.textPrimary)
-                        if let name = message.filename, !name.isEmpty {
-                            Text(name)
-                                .font(.caption2)
-                                .foregroundStyle(metaColor)
-                                .lineLimit(1)
-                        }
-                    }
-                }
-            }
-            .buttonStyle(.plain)
-            .disabled(isLoading)
-
-            #if os(macOS)
-            if let localURL {
-                Button {
-                    NSWorkspace.shared.open(localURL)
-                } label: {
-                    Image(systemName: "arrow.up.right.square")
-                        .font(.caption)
-                        .foregroundStyle(metaColor)
                 }
                 .buttonStyle(.plain)
-                .help("Apri nel player di sistema")
+                .disabled(isLoading)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Slider(
+                        value: Binding(
+                            get: { VoicePlaybackPolicy.progressFraction(position: audioCurrentTime, duration: audioDuration) },
+                            set: { newValue in
+                                guard audioDuration > 0, let player else { return }
+                                let target = newValue * audioDuration
+                                audioCurrentTime = target
+                                player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
+                            }
+                        ),
+                        in: 0...1
+                    )
+                    .disabled(audioDuration <= 0 || player == nil)
+                    .controlSize(.mini)
+
+                    HStack(spacing: 8) {
+                        Text(
+                            audioDuration > 0
+                                ? "\(VoicePlaybackPolicy.formatDuration(audioCurrentTime)) / \(VoicePlaybackPolicy.formatDuration(audioDuration))"
+                                : (message.filename ?? "Messaggio vocale")
+                        )
+                        .font(.caption2)
+                        .foregroundStyle(metaColor)
+                        .lineLimit(1)
+
+                        Spacer(minLength: 4)
+
+                        Button {
+                            playbackSpeed = playbackSpeed.next()
+                            if let player, isPlayingAudio {
+                                player.rate = playbackSpeed.rate
+                            }
+                        } label: {
+                            Text(playbackSpeed.label)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(message.isOwn ? .white : ConfluoColors.textPrimary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(Color.black.opacity(message.isOwn ? 0.22 : 0.1))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                #if os(macOS)
+                if let localURL {
+                    Button {
+                        NSWorkspace.shared.open(localURL)
+                    } label: {
+                        Image(systemName: "arrow.up.right.square")
+                            .font(.caption)
+                            .foregroundStyle(metaColor)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Apri nel player di sistema")
+                }
+                #endif
             }
-            #endif
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
@@ -1264,12 +1310,17 @@ private struct MediaAttachmentBubbleView: View {
                 localURL = url
             }
 
+            guard !Task.isCancelled else { return }
+
             if autoPlay && (message.kind == .video || message.kind == .audio) {
+                cleanupAudioObservers()
                 let avPlayer = AVPlayer(url: url)
                 player = avPlayer
-                avPlayer.play()
                 if message.kind == .audio {
-                    isPlayingAudio = true
+                    attachAudioObservers(to: avPlayer)
+                    resumeAudioPlayer(avPlayer)
+                } else {
+                    avPlayer.play()
                 }
             }
         } catch {
@@ -1288,5 +1339,67 @@ private struct MediaAttachmentBubbleView: View {
         } catch {
             loadError = "Errore salvataggio: \(error.localizedDescription)"
         }
+    }
+
+    @MainActor
+    private func resumeAudioPlayer(_ avPlayer: AVPlayer) {
+        ActiveVoicePlaybackCoordinator.shared.requestFocus(id: message.id) {
+            avPlayer.pause()
+            isPlayingAudio = false
+        }
+        avPlayer.playImmediately(atRate: playbackSpeed.rate)
+        isPlayingAudio = true
+        ActiveVoicePlaybackCoordinator.shared.markListened(id: message.id)
+    }
+
+    @MainActor
+    private func pauseAudioPlayer() {
+        player?.pause()
+        isPlayingAudio = false
+        ActiveVoicePlaybackCoordinator.shared.releaseFocus(id: message.id)
+    }
+
+    @MainActor
+    private func attachAudioObservers(to avPlayer: AVPlayer) {
+        let interval = CMTime(seconds: 0.15, preferredTimescale: 600)
+        let currentMsgId = message.id
+        timeObserverToken = avPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { time in
+            let secs = CMTimeGetSeconds(time)
+            Task { @MainActor in
+                if secs.isFinite && secs >= 0 {
+                    audioCurrentTime = secs
+                }
+                if let itemDuration = avPlayer.currentItem?.duration {
+                    let dur = CMTimeGetSeconds(itemDuration)
+                    if dur.isFinite && dur > 0 {
+                        audioDuration = dur
+                    }
+                }
+            }
+        }
+        endObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime,
+            object: avPlayer.currentItem,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                avPlayer.seek(to: .zero)
+                audioCurrentTime = 0
+                isPlayingAudio = false
+                ActiveVoicePlaybackCoordinator.shared.releaseFocus(id: currentMsgId)
+            }
+        }
+    }
+
+    @MainActor
+    private func cleanupAudioObservers() {
+        if let token = timeObserverToken, let existingPlayer = player {
+            existingPlayer.removeTimeObserver(token)
+        }
+        timeObserverToken = nil
+        if let endObserver {
+            NotificationCenter.default.removeObserver(endObserver)
+        }
+        endObserver = nil
     }
 }

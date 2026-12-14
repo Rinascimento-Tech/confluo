@@ -9,6 +9,7 @@ pub mod settings;
 pub mod setup;
 pub mod source_wizard;
 pub mod stt;
+pub mod voice;
 
 pub use detector::BridgeNetworkDetector;
 pub use matrix::{MatrixError, MatrixHttpClient, MatrixSession, SyncBatch};

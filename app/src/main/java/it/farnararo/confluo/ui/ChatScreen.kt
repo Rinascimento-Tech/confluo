@@ -69,6 +69,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SuggestionChip
@@ -142,6 +144,8 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
@@ -1646,12 +1650,15 @@ private fun MessageMetaRow(
     }
 }
 
-/** Owns the MediaPlayer and the temp file of one audio bubble; [release] frees both. */
+/** Owns the MediaPlayer, load Job, and temp file of one audio bubble; [release] frees all. */
 private class AudioPlayback {
     var player: MediaPlayer? = null
     var tempFile: File? = null
+    var loadJob: Job? = null
 
     fun release() {
+        loadJob?.cancel()
+        loadJob = null
         player?.let { mp ->
             runCatching { mp.stop() }
             runCatching { mp.release() }
@@ -1680,12 +1687,17 @@ private fun MatrixAudioAttachment(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var isPlaying by remember { mutableStateOf(false) }
-    var isPreparing by remember { mutableStateOf(false) }
-    var hasError by remember { mutableStateOf(false) }
-    var isSaving by remember { mutableStateOf(false) }
-    var savedOnce by remember { mutableStateOf(false) }
-    val playback = remember { AudioPlayback() }
+    val ownerId = remember(eventId, label) { eventId ?: "audio_${System.identityHashCode(source)}_$label" }
+    var phase by remember(ownerId) { mutableStateOf(VoicePlaybackPhase.IDLE) }
+    var positionMs by remember(ownerId) { mutableStateOf(0L) }
+    var durationMs by remember(ownerId) { mutableStateOf(0L) }
+    var speed by remember(ownerId) { mutableStateOf(VoicePlaybackSpeed.X1) }
+    var isScrubbing by remember(ownerId) { mutableStateOf(false) }
+    var scrubFraction by remember(ownerId) { mutableStateOf(0f) }
+    var isListened by remember(ownerId) { mutableStateOf(ActiveVoicePlaybackCoordinator.isListened(ownerId)) }
+    var isSaving by remember(ownerId) { mutableStateOf(false) }
+    var savedOnce by remember(ownerId) { mutableStateOf(false) }
+    val playback = remember(ownerId) { AudioPlayback() }
 
     LaunchedEffect(eventId, autoTranscribeAudio) {
         if (autoTranscribeAudio && eventId != null && source != null && transcription == null && !isTranscribing && transcriptionError == null) {
@@ -1693,87 +1705,270 @@ private fun MatrixAudioAttachment(
         }
     }
 
-    DisposableEffect(Unit) {
-        onDispose { playback.release() }
+    LaunchedEffect(phase, isScrubbing) {
+        while (phase == VoicePlaybackPhase.PLAYING) {
+            val mp = playback.player
+            if (mp != null && !isScrubbing) {
+                runCatching {
+                    val pos = mp.currentPosition.toLong().coerceAtLeast(0L)
+                    val dur = mp.duration.toLong().coerceAtLeast(0L)
+                    positionMs = pos
+                    if (dur > 0L) durationMs = dur
+                }
+            }
+            delay(150L)
+        }
     }
 
-    fun stopPlayback() {
+    DisposableEffect(ownerId) {
+        onDispose {
+            ActiveVoicePlaybackCoordinator.releaseFocus(ownerId)
+            playback.release()
+        }
+    }
+
+    fun applySpeed(mp: MediaPlayer, targetSpeed: VoicePlaybackSpeed) {
+        runCatching {
+            val params = mp.playbackParams
+            params.speed = targetSpeed.multiplier
+            mp.playbackParams = params
+        }
+    }
+
+    fun pausePlayback() {
+        if (phase == VoicePlaybackPhase.LOADING) {
+            playback.release()
+            phase = VoicePlaybackPhase.IDLE
+            ActiveVoicePlaybackCoordinator.releaseFocus(ownerId)
+            return
+        }
+        val mp = playback.player
+        if (mp != null) {
+            runCatching {
+                if (mp.isPlaying) {
+                    mp.pause()
+                }
+                positionMs = mp.currentPosition.toLong().coerceAtLeast(0L)
+            }
+            phase = VoicePlaybackPhase.PAUSED
+        } else {
+            phase = VoicePlaybackPhase.IDLE
+        }
+        ActiveVoicePlaybackCoordinator.releaseFocus(ownerId)
+    }
+
+    fun resetPlayback(toError: Boolean = false) {
+        ActiveVoicePlaybackCoordinator.releaseFocus(ownerId)
         playback.release()
-        isPlaying = false
-        isPreparing = false
+        positionMs = 0L
+        phase = if (toError) VoicePlaybackPhase.ERROR else VoicePlaybackPhase.IDLE
     }
 
-    fun startPlayback(mediaSource: MediaSource) {
-        if (isPreparing) return
-        isPreparing = true
-        hasError = false
-        scope.launch {
+    fun startOrResume(mediaSource: MediaSource) {
+        if (phase == VoicePlaybackPhase.LOADING) return
+        val existing = playback.player
+        if (existing != null && phase == VoicePlaybackPhase.PAUSED) {
+            ActiveVoicePlaybackCoordinator.requestFocus(ownerId) { pausePlayback() }
+            runCatching {
+                applySpeed(existing, speed)
+                existing.start()
+            }.onSuccess {
+                phase = VoicePlaybackPhase.PLAYING
+                ActiveVoicePlaybackCoordinator.markListened(ownerId)
+                isListened = true
+            }.onFailure {
+                resetPlayback(toError = true)
+            }
+            return
+        }
+
+        phase = VoicePlaybackPhase.LOADING
+        ActiveVoicePlaybackCoordinator.requestFocus(ownerId) { pausePlayback() }
+        playback.loadJob?.cancel()
+        playback.loadJob = scope.launch {
             try {
                 val bytes = onLoadMedia(mediaSource) ?: error("Media not available")
                 val temp = withContext(Dispatchers.IO) {
                     File.createTempFile("play_", ".m4a", context.cacheDir).apply { writeBytes(bytes) }
                 }
-                playback.release()
+                if (phase != VoicePlaybackPhase.LOADING) {
+                    temp.delete()
+                    return@launch
+                }
+                playback.player?.let { old ->
+                    runCatching { old.stop() }
+                    runCatching { old.release() }
+                }
+                playback.tempFile?.delete()
                 playback.tempFile = temp
                 val mp = MediaPlayer()
                 playback.player = mp
-                mp.setOnPreparedListener {
-                    runCatching { it.start() }
-                        .onSuccess { isPlaying = true }
-                        .onFailure {
-                            stopPlayback()
-                            hasError = true
-                        }
-                    isPreparing = false
+                mp.setOnPreparedListener { prepared ->
+                    if (playback.player !== prepared || phase != VoicePlaybackPhase.LOADING) {
+                        return@setOnPreparedListener
+                    }
+                    val dur = runCatching { prepared.duration.toLong() }.getOrDefault(0L)
+                    if (dur > 0L) durationMs = dur
+                    if (positionMs in 1L until dur) {
+                        runCatching { prepared.seekTo(positionMs.toInt()) }
+                    }
+                    runCatching {
+                        applySpeed(prepared, speed)
+                        prepared.start()
+                    }.onSuccess {
+                        phase = VoicePlaybackPhase.PLAYING
+                        ActiveVoicePlaybackCoordinator.markListened(ownerId)
+                        isListened = true
+                    }.onFailure {
+                        resetPlayback(toError = true)
+                    }
                 }
-                mp.setOnCompletionListener { stopPlayback() }
+                mp.setOnCompletionListener {
+                    ActiveVoicePlaybackCoordinator.releaseFocus(ownerId)
+                    positionMs = 0L
+                    runCatching { it.seekTo(0) }
+                    phase = VoicePlaybackPhase.PAUSED
+                }
                 mp.setOnErrorListener { _, _, _ ->
-                    stopPlayback()
-                    hasError = true
+                    resetPlayback(toError = true)
                     true
                 }
                 mp.setDataSource(temp.absolutePath)
                 mp.prepareAsync()
             } catch (e: CancellationException) {
+                ActiveVoicePlaybackCoordinator.releaseFocus(ownerId)
                 playback.release()
                 throw e
             } catch (e: Exception) {
-                stopPlayback()
-                hasError = true
+                resetPlayback(toError = true)
             }
         }
     }
 
-    Column {
+    val sliderValue = if (isScrubbing) {
+        scrubFraction
+    } else {
+        VoicePlaybackFormatter.progressFraction(positionMs, durationMs)
+    }
+
+    Column(modifier = Modifier.widthIn(min = 210.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(
                 onClick = {
-                    if (isPlaying || isPreparing) {
-                        stopPlayback()
-                    } else if (source != null) {
-                        startPlayback(source)
+                    when (phase) {
+                        VoicePlaybackPhase.PLAYING -> pausePlayback()
+                        VoicePlaybackPhase.LOADING -> resetPlayback(toError = false)
+                        VoicePlaybackPhase.IDLE, VoicePlaybackPhase.PAUSED, VoicePlaybackPhase.ERROR -> {
+                            if (source != null) startOrResume(source)
+                        }
                     }
                 },
+                modifier = Modifier.size(38.dp),
             ) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = if (isPlaying) "Pausa" else "Riproduci",
-                    tint = contentColor,
-                )
+                when (phase) {
+                    VoicePlaybackPhase.LOADING -> {
+                        CircularProgressIndicator(
+                            color = contentColor,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    VoicePlaybackPhase.PLAYING -> {
+                        Icon(
+                            imageVector = Icons.Default.Pause,
+                            contentDescription = "Pausa",
+                            tint = contentColor,
+                        )
+                    }
+                    else -> {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = if (phase == VoicePlaybackPhase.ERROR) "Riprova audio" else "Riproduci",
+                            tint = if (phase == VoicePlaybackPhase.ERROR) ConfluoError else contentColor,
+                        )
+                    }
+                }
             }
-            Spacer(modifier = Modifier.width(4.dp))
-            Icon(Icons.Default.Mic, contentDescription = null, tint = contentColor.copy(alpha = 0.8f), modifier = Modifier.size(16.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = if (hasError) "Impossibile riprodurre l'audio" else label,
-                color = contentColor,
-                fontSize = MESSAGE_TEXT_SIZE,
-                lineHeight = MESSAGE_TEXT_LINE_HEIGHT,
-                letterSpacing = 0.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Slider(
+                    value = sliderValue,
+                    onValueChange = { fraction ->
+                        isScrubbing = true
+                        scrubFraction = fraction
+                    },
+                    onValueChangeFinished = {
+                        val targetMs = VoicePlaybackFormatter.positionFromFraction(scrubFraction, durationMs)
+                        positionMs = targetMs
+                        playback.player?.let { mp ->
+                            runCatching { mp.seekTo(targetMs.toInt()) }
+                        }
+                        isScrubbing = false
+                    },
+                    enabled = durationMs > 0L && playback.player != null,
+                    colors = SliderDefaults.colors(
+                        thumbColor = contentColor,
+                        activeTrackColor = contentColor,
+                        inactiveTrackColor = contentColor.copy(alpha = 0.28f),
+                        disabledThumbColor = contentColor.copy(alpha = 0.45f),
+                        disabledActiveTrackColor = contentColor.copy(alpha = 0.45f),
+                        disabledInactiveTrackColor = contentColor.copy(alpha = 0.22f),
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(24.dp),
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (!isOwn && !isListened) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(ConfluoPrimary),
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                        }
+                        val statusText = when {
+                            phase == VoicePlaybackPhase.ERROR -> "Errore audio • Tocca per riprovare"
+                            durationMs > 0L -> "${VoicePlaybackFormatter.formatDuration(positionMs)} / ${VoicePlaybackFormatter.formatDuration(durationMs)}"
+                            else -> label
+                        }
+                        Text(
+                            text = statusText,
+                            color = if (phase == VoicePlaybackPhase.ERROR) ConfluoError else secondaryColor,
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text(
+                        text = speed.label,
+                        color = contentColor,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(
+                                if (isOwn) Color.Black.copy(alpha = 0.2f) else ConfluoDivider.copy(alpha = 0.55f),
+                            )
+                            .clickable {
+                                val nextSpeed = speed.next()
+                                speed = nextSpeed
+                                val mp = playback.player
+                                if (mp != null && phase == VoicePlaybackPhase.PLAYING) {
+                                    applySpeed(mp, nextSpeed)
+                                }
+                            }
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
+
             if (source != null) {
                 IconButton(
                     onClick = {
