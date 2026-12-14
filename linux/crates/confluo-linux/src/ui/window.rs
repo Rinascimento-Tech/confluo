@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use confluo_core::models::{active_networks, filter_and_sort_rooms};
@@ -20,6 +20,7 @@ use crate::ui::login::LoginView;
 use crate::ui::settings::SettingsView;
 use crate::ui::{
     build_avatar_with_network, build_logo_image, build_network_pill, format_timestamp_ms,
+    network_bg_class, network_dot_class,
 };
 
 const QUICK_BOT_COMMANDS: &[&str] = &["help", "login", "login-qr", "list-logins", "ping"];
@@ -86,6 +87,8 @@ pub struct MainWindow {
     attachment_meta_label: gtk4::Label,
     pending_attachment: Rc<RefCell<Option<PendingAttachment>>>,
     composer_view: gtk4::TextView,
+    composer_channel_box: gtk4::Box,
+    send_btn: gtk4::Button,
     search_results_list: Rc<RefCell<Option<gtk4::ListBox>>>,
     active_audio_player: Rc<RefCell<Option<gtk4::MediaFile>>>,
     ctx: AppContext,
@@ -482,6 +485,10 @@ impl MainWindow {
             .build();
         composer_scroll.set_child(Some(&composer_view));
 
+        let composer_channel_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+        composer_channel_box.set_valign(gtk4::Align::Center);
+        composer_channel_box.set_visible(false);
+
         let send_btn = gtk4::Button::from_icon_name("paper-plane-symbolic");
         send_btn.set_tooltip_text(Some("Invia (Invio)"));
         send_btn.add_css_class("confluo-send-btn");
@@ -489,6 +496,7 @@ impl MainWindow {
 
         composer_shell.append(&attach_btn);
         composer_shell.append(&composer_scroll);
+        composer_shell.append(&composer_channel_box);
         composer_shell.append(&send_btn);
         chat_content_box.append(&composer_shell);
 
@@ -560,6 +568,8 @@ impl MainWindow {
             attachment_meta_label,
             pending_attachment: Rc::new(RefCell::new(None)),
             composer_view: composer_view.clone(),
+            composer_channel_box,
+            send_btn: send_btn.clone(),
             search_results_list: Rc::new(RefCell::new(None)),
             active_audio_player: Rc::new(RefCell::new(None)),
             ctx: ctx.clone(),
@@ -1746,8 +1756,91 @@ impl MainWindow {
         self.render_active_chat_with_scroll(true);
     }
 
+    fn build_channel_chip_button(
+        network: BridgeNetwork,
+        label_text: &str,
+        is_active: bool,
+        is_default: bool,
+    ) -> gtk4::Button {
+        let content = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+        content.set_valign(gtk4::Align::Center);
+        if is_active {
+            let check = gtk4::Label::new(Some("✓"));
+            content.append(&check);
+        } else {
+            let dot = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+            dot.add_css_class(&network_dot_class(network));
+            dot.set_valign(gtk4::Align::Center);
+            content.append(&dot);
+        }
+        let text = gtk4::Label::new(Some(label_text));
+        content.append(&text);
+        if is_default {
+            let star = gtk4::Label::new(Some("★"));
+            content.append(&star);
+        }
+
+        let btn = gtk4::Button::new();
+        btn.set_child(Some(&content));
+        btn.add_css_class("confluo-channel-chip");
+        if is_active {
+            btn.add_css_class("confluo-channel-chip-active");
+            btn.add_css_class(&network_bg_class(network));
+        }
+        btn
+    }
+
+    fn set_merged_group_default(self: &Rc<Self>, group_id: &str, room_id: &str) {
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        let (changed, payload, creds, net_name) = {
+            let mut data = self.ctx.data.lock().unwrap();
+            let changed = confluo_core::merged_chats::set_group_default_room(
+                &mut data.merged_chats,
+                group_id,
+                room_id,
+                now_ms,
+            );
+            if changed {
+                data.save_merged_chats_locally();
+            }
+            let net_name = data
+                .rooms
+                .get(room_id)
+                .map(|r| r.network.display_name().to_string())
+                .unwrap_or_else(|| "canale".to_string());
+            (changed, data.merged_chats.clone(), data.credentials.clone(), net_name)
+        };
+        if !changed {
+            return;
+        }
+        if let Some(creds) = creds {
+            let ctx_bg = self.ctx.clone();
+            ctx_bg.runtime.spawn(async move {
+                let _ = ctx_bg
+                    .matrix
+                    .put_merged_chats_account_data(&creds, &payload)
+                    .await;
+            });
+        }
+        self.ctx
+            .emit(UiEvent::InfoToast(format!("Canale predefinito: {net_name}")));
+        self.render_room_list();
+        self.render_active_chat_with_scroll(false);
+    }
+
     fn render_active_chat_with_scroll(self: &Rc<Self>, scroll_to_bottom: bool) {
-        let (room_opt, messages, typing, is_incognito, member_rooms, outgoing_id) = {
+        let (
+            room_opt,
+            messages,
+            typing,
+            is_incognito,
+            member_rooms,
+            outgoing_id,
+            default_room_id,
+        ) = {
             let mut data = self.ctx.data.lock().unwrap();
             let Some(rid) = data.selected_room_id.clone() else {
                 self.chat_stack.set_visible_child_name("empty");
@@ -1772,6 +1865,9 @@ impl MainWindow {
                 .flat_map(|id| data.typing_users.get(id).cloned().unwrap_or_default())
                 .collect();
             let is_incognito = member_ids.iter().any(|id| data.settings.is_room_incognito(id));
+            let default_room_id = confluo_core::merged_chats::extract_merged_group_id(&rid)
+                .and_then(|gid| data.merged_chats.groups.iter().find(|g| g.id == gid))
+                .and_then(|g| g.default_room_id.clone());
             if confluo_core::merged_chats::is_merged_room_id(&rid) {
                 let current_valid = data
                     .active_outgoing_room_id
@@ -1785,7 +1881,15 @@ impl MainWindow {
                 data.active_outgoing_room_id = Some(rid.clone());
             }
             let outgoing_id = data.active_outgoing_room_id.clone();
-            (room, msgs, typing, is_incognito, member_rooms, outgoing_id)
+            (
+                room,
+                msgs,
+                typing,
+                is_incognito,
+                member_rooms,
+                outgoing_id,
+                default_room_id,
+            )
         };
 
         let Some(room) = room_opt else {
@@ -1819,32 +1923,126 @@ impl MainWindow {
         self.bot_commands_scroll
             .set_visible(room.is_bridge_bot_room);
 
+        let active_member = member_rooms
+            .iter()
+            .find(|m| outgoing_id.as_deref() == Some(m.id.as_str()));
+        let active_network = active_member.map(|m| m.network).unwrap_or(room.network);
+
         while let Some(child) = self.outgoing_network_bar.first_child() {
             self.outgoing_network_bar.remove(&child);
         }
         if is_merged && member_rooms.len() >= 2 {
             let lbl = gtk4::Label::new(Some("Invia su:"));
             lbl.add_css_class("confluo-caption");
+            lbl.set_valign(gtk4::Align::Center);
             self.outgoing_network_bar.append(&lbl);
+
+            let mut network_counts: HashMap<BridgeNetwork, usize> = HashMap::new();
+            for member in &member_rooms {
+                *network_counts.entry(member.network).or_insert(0) += 1;
+            }
+
             for member in &member_rooms {
                 let is_active = outgoing_id.as_deref() == Some(member.id.as_str());
-                let btn = gtk4::Button::with_label(member.network.display_name());
-                btn.add_css_class("confluo-cmd-chip");
-                if is_active {
-                    btn.add_css_class("suggested-action");
-                }
+                let is_default = default_room_id.as_deref() == Some(member.id.as_str());
+                let has_duplicate = network_counts.get(&member.network).copied().unwrap_or(0) > 1;
+                let chip_label = if has_duplicate {
+                    format!("{} · {}", member.network.display_name(), member.display_name)
+                } else {
+                    member.network.display_name().to_string()
+                };
+                let btn = Self::build_channel_chip_button(
+                    member.network,
+                    &chip_label,
+                    is_active,
+                    is_default,
+                );
+                let tooltip = match (is_active, is_default) {
+                    (true, true) => {
+                        format!("Canale attivo e predefinito ({})", member.network.display_name())
+                    }
+                    (true, false) => format!("Canale attivo ({})", member.network.display_name()),
+                    (false, true) => format!(
+                        "Clicca per inviare su {} (predefinito)",
+                        member.network.display_name()
+                    ),
+                    (false, false) => {
+                        format!("Clicca per inviare su {}", member.network.display_name())
+                    }
+                };
+                btn.set_tooltip_text(Some(&tooltip));
                 let mw_ref = self.clone();
                 let target_id = member.id.clone();
                 btn.connect_clicked(move |_| {
-                    mw_ref.ctx.data.lock().unwrap().active_outgoing_room_id =
-                        Some(target_id.clone());
+                    let should_reset_mode = {
+                        let mut data = mw_ref.ctx.data.lock().unwrap();
+                        data.active_outgoing_room_id = Some(target_id.clone());
+                        match &data.composer_mode {
+                            ComposerMode::Reply { room_id, .. }
+                            | ComposerMode::Edit { room_id, .. } => room_id != &target_id,
+                            ComposerMode::Normal => false,
+                        }
+                    };
+                    if should_reset_mode {
+                        mw_ref.set_composer_mode(ComposerMode::Normal);
+                    }
                     mw_ref.render_active_chat_with_scroll(false);
                 });
                 self.outgoing_network_bar.append(&btn);
             }
+
+            if let (Some(group_id), Some(active)) = (room.merged_group_id.as_ref(), active_member) {
+                let spacer = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+                spacer.set_hexpand(true);
+                self.outgoing_network_bar.append(&spacer);
+
+                if default_room_id.as_deref() == Some(active.id.as_str()) {
+                    let badge = gtk4::Label::new(Some("★ Predefinito"));
+                    badge.add_css_class("confluo-channel-default-badge");
+                    badge.set_valign(gtk4::Align::Center);
+                    badge.set_tooltip_text(Some(
+                        "Canale predefinito dopo 30 min di inattività",
+                    ));
+                    self.outgoing_network_bar.append(&badge);
+                } else {
+                    let set_def_btn = gtk4::Button::with_label("☆ Imposta predefinito");
+                    set_def_btn.add_css_class("confluo-channel-default-btn");
+                    set_def_btn.set_valign(gtk4::Align::Center);
+                    set_def_btn.set_tooltip_text(Some(&format!(
+                        "Imposta {} come canale predefinito per questa chat unita",
+                        active.network.display_name()
+                    )));
+                    let mw_ref = self.clone();
+                    let gid = group_id.clone();
+                    let rid = active.id.clone();
+                    set_def_btn.connect_clicked(move |_| {
+                        mw_ref.set_merged_group_default(&gid, &rid);
+                    });
+                    self.outgoing_network_bar.append(&set_def_btn);
+                }
+            }
             self.outgoing_network_scroll.set_visible(true);
         } else {
             self.outgoing_network_scroll.set_visible(false);
+        }
+
+        self.send_btn.set_tooltip_text(Some(&format!(
+            "Invia su {} (Invio)",
+            active_network.display_name()
+        )));
+        while let Some(child) = self.composer_channel_box.first_child() {
+            self.composer_channel_box.remove(&child);
+        }
+        if is_merged && member_rooms.len() >= 2 {
+            let pill = build_network_pill(active_network);
+            pill.set_tooltip_text(Some(&format!(
+                "Invierai questo messaggio su {}",
+                active_network.display_name()
+            )));
+            self.composer_channel_box.append(&pill);
+            self.composer_channel_box.set_visible(true);
+        } else {
+            self.composer_channel_box.set_visible(false);
         }
 
         let sub_text = if !typing.is_empty() {
@@ -1871,7 +2069,13 @@ impl MainWindow {
         while let Some(c) = self.chat_net_pill_box.first_child() {
             self.chat_net_pill_box.remove(&c);
         }
-        self.chat_net_pill_box.append(&build_network_pill(room.network));
+        if is_merged && !room.merged_networks.is_empty() {
+            for net in &room.merged_networks {
+                self.chat_net_pill_box.append(&build_network_pill(*net));
+            }
+        } else {
+            self.chat_net_pill_box.append(&build_network_pill(room.network));
+        }
 
         while let Some(c) = self.messages_box.first_child() {
             self.messages_box.remove(&c);
@@ -2638,6 +2842,11 @@ impl MainWindow {
             let pop = popover.clone();
             reply_btn.connect_clicked(move |_| {
                 pop.popdown();
+                if !msg_room_id.is_empty() {
+                    mw.ctx.data.lock().unwrap().active_outgoing_room_id =
+                        Some(msg_room_id.clone());
+                    mw.render_active_chat_with_scroll(false);
+                }
                 mw.set_composer_mode(ComposerMode::Reply {
                     room_id: msg_room_id.clone(),
                     event_id: eid.clone(),
@@ -2659,6 +2868,11 @@ impl MainWindow {
             let pop = popover.clone();
             edit_btn.connect_clicked(move |_| {
                 pop.popdown();
+                if !msg_room_id.is_empty() {
+                    mw.ctx.data.lock().unwrap().active_outgoing_room_id =
+                        Some(msg_room_id.clone());
+                    mw.render_active_chat_with_scroll(false);
+                }
                 mw.set_composer_mode(ComposerMode::Edit {
                     room_id: msg_room_id.clone(),
                     event_id: eid.clone(),
@@ -2908,8 +3122,38 @@ impl MainWindow {
                 [selected_id.clone()].into_iter().collect()
             },
         ));
+        let selected_default: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(
+            existing_group
+                .as_ref()
+                .and_then(|g| g.default_room_id.clone())
+                .or_else(|| Some(selected_id.clone())),
+        ));
+        let candidates_rc = Rc::new(candidate_rooms);
 
-        for room in &candidate_rooms {
+        let default_section = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
+        let default_lbl = gtk4::Label::new(Some("Canale predefinito"));
+        default_lbl.add_css_class("confluo-caption");
+        default_lbl.set_halign(gtk4::Align::Start);
+        default_section.append(&default_lbl);
+        let default_chips_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+        let default_chips_scroll = gtk4::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk4::PolicyType::Automatic)
+            .vscrollbar_policy(gtk4::PolicyType::Never)
+            .propagate_natural_height(true)
+            .child(&default_chips_box)
+            .build();
+        default_section.append(&default_chips_scroll);
+        root.append(&default_section);
+
+        Self::rebuild_merge_default_chips(
+            &default_section,
+            &default_chips_box,
+            &candidates_rc,
+            &selected_set,
+            &selected_default,
+        );
+
+        for room in candidates_rc.iter() {
             let chk = gtk4::CheckButton::with_label(&format!(
                 "{} ({})",
                 room.display_name,
@@ -2918,13 +3162,26 @@ impl MainWindow {
             chk.set_active(selected_set.borrow().contains(&room.id));
             let rid = room.id.clone();
             let sel_ref = selected_set.clone();
+            let def_ref = selected_default.clone();
+            let cands_ref = candidates_rc.clone();
+            let sec_ref = default_section.clone();
+            let chips_ref = default_chips_box.clone();
             chk.connect_toggled(move |c| {
-                let mut set = sel_ref.borrow_mut();
-                if c.is_active() {
-                    set.insert(rid.clone());
-                } else {
-                    set.remove(&rid);
+                {
+                    let mut set = sel_ref.borrow_mut();
+                    if c.is_active() {
+                        set.insert(rid.clone());
+                    } else {
+                        set.remove(&rid);
+                    }
                 }
+                Self::rebuild_merge_default_chips(
+                    &sec_ref,
+                    &chips_ref,
+                    &cands_ref,
+                    &sel_ref,
+                    &def_ref,
+                );
             });
             list_box.append(&chk);
         }
@@ -2990,16 +3247,29 @@ impl MainWindow {
             let mw_ref = self.clone();
             let dlg_ref = dialog.clone();
             let sel_ref = selected_set.clone();
+            let def_ref = selected_default.clone();
+            let cands_ref = candidates_rc.clone();
             let name_ref = name_entry.clone();
             let existing_id = existing_group.as_ref().map(|g| g.id.clone());
             save_btn.connect_clicked(move |_| {
-                let ids: Vec<String> = sel_ref.borrow().iter().cloned().collect();
+                let selected_snapshot = sel_ref.borrow();
+                let ids: Vec<String> = cands_ref
+                    .iter()
+                    .filter(|r| selected_snapshot.contains(&r.id))
+                    .map(|r| r.id.clone())
+                    .collect();
+                drop(selected_snapshot);
                 if ids.len() < 2 {
                     mw_ref.ctx.emit(UiEvent::ErrorToast(
                         "Seleziona almeno 2 chat da unire".to_string(),
                     ));
                     return;
                 }
+                let chosen_default = def_ref
+                    .borrow()
+                    .clone()
+                    .filter(|id| ids.iter().any(|x| x == id))
+                    .or_else(|| ids.first().cloned());
                 let now_ms = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_millis() as i64)
@@ -3011,7 +3281,7 @@ impl MainWindow {
                 let group = confluo_core::merged_chats::MergedChatGroup {
                     id: gid.clone(),
                     custom_name: name_ref.text().trim().to_string(),
-                    default_room_id: ids.first().cloned(),
+                    default_room_id: chosen_default,
                     room_ids: ids,
                     updated_at_ms: now_ms,
                     is_auto_merged: false,
@@ -3023,9 +3293,20 @@ impl MainWindow {
                         group.room_ids.iter().map(String::as_str).collect();
                     for other in &mut data.merged_chats.groups {
                         if other.id != gid {
+                            let before_len = other.room_ids.len();
                             other
                                 .room_ids
                                 .retain(|rid| !selected_set_ids.contains(rid.as_str()));
+                            if other.room_ids.len() != before_len {
+                                let default_valid = other
+                                    .default_room_id
+                                    .as_deref()
+                                    .is_some_and(|def| other.room_ids.iter().any(|r| r == def));
+                                if !default_valid {
+                                    other.default_room_id = other.room_ids.first().cloned();
+                                }
+                                other.updated_at_ms = now_ms;
+                            }
                         }
                     }
                     data.merged_chats
@@ -3053,6 +3334,78 @@ impl MainWindow {
         root.append(&actions);
         dialog.set_content(Some(&root));
         dialog.present();
+    }
+
+    fn rebuild_merge_default_chips(
+        default_section: &gtk4::Box,
+        default_chips_box: &gtk4::Box,
+        candidates: &Rc<Vec<ChatRoomSummary>>,
+        selected_set: &Rc<RefCell<HashSet<String>>>,
+        selected_default: &Rc<RefCell<Option<String>>>,
+    ) {
+        while let Some(child) = default_chips_box.first_child() {
+            default_chips_box.remove(&child);
+        }
+
+        let selected_rooms: Vec<&ChatRoomSummary> = {
+            let set = selected_set.borrow();
+            candidates.iter().filter(|r| set.contains(&r.id)).collect()
+        };
+
+        if selected_rooms.len() < 2 {
+            default_section.set_visible(false);
+            return;
+        }
+
+        let effective_default = {
+            let mut def = selected_default.borrow_mut();
+            let valid = def
+                .as_deref()
+                .is_some_and(|id| selected_rooms.iter().any(|r| r.id == id));
+            if !valid {
+                *def = selected_rooms.first().map(|r| r.id.clone());
+            }
+            def.clone()
+        };
+
+        let mut network_counts: HashMap<BridgeNetwork, usize> = HashMap::new();
+        for r in &selected_rooms {
+            *network_counts.entry(r.network).or_insert(0) += 1;
+        }
+
+        for r in selected_rooms {
+            let is_def = effective_default.as_deref() == Some(r.id.as_str());
+            let has_dup = network_counts.get(&r.network).copied().unwrap_or(0) > 1;
+            let label = if has_dup {
+                format!("{} · {}", r.network.display_name(), r.display_name)
+            } else {
+                r.network.display_name().to_string()
+            };
+            let btn = Self::build_channel_chip_button(r.network, &label, is_def, is_def);
+            let sec_weak = default_section.downgrade();
+            let chips_weak = default_chips_box.downgrade();
+            let cands_ref = candidates.clone();
+            let sel_ref = selected_set.clone();
+            let def_ref = selected_default.clone();
+            let rid = r.id.clone();
+            btn.connect_clicked(move |_| {
+                let (Some(sec_ref), Some(chips_ref)) =
+                    (sec_weak.upgrade(), chips_weak.upgrade())
+                else {
+                    return;
+                };
+                *def_ref.borrow_mut() = Some(rid.clone());
+                Self::rebuild_merge_default_chips(
+                    &sec_ref,
+                    &chips_ref,
+                    &cands_ref,
+                    &sel_ref,
+                    &def_ref,
+                );
+            });
+            default_chips_box.append(&btn);
+        }
+        default_section.set_visible(true);
     }
 
     fn send_plain_text(&self, text: &str) {

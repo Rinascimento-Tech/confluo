@@ -281,6 +281,29 @@ pub fn resolve_outgoing_room_id(
         .or(fallback)
 }
 
+/// Updates `default_room_id` for a merged group if the group exists and contains `room_id`.
+/// Returns `true` if the payload was modified.
+pub fn set_group_default_room(
+    payload: &mut MergedChatsPayload,
+    group_id: &str,
+    room_id: &str,
+    now_ms: i64,
+) -> bool {
+    let Some(group) = payload.groups.iter_mut().find(|g| g.id == group_id) else {
+        return false;
+    };
+    if !group.room_ids.iter().any(|id| id == room_id) {
+        return false;
+    }
+    if group.default_room_id.as_deref() == Some(room_id) {
+        return false;
+    }
+    group.default_room_id = Some(room_id.to_string());
+    group.updated_at_ms = now_ms;
+    payload.updated_at_ms = now_ms;
+    true
+}
+
 pub fn load_merged_chats_file(path: &Path) -> MergedChatsPayload {
     let Ok(raw) = std::fs::read_to_string(path) else {
         return MergedChatsPayload::default();
@@ -464,5 +487,37 @@ mod tests {
             350,
         );
         assert_eq!(target.as_deref(), Some("!wa:ex"));
+    }
+
+    #[test]
+    fn sets_group_default_room_validates_membership_and_timestamps() {
+        let mut payload = MergedChatsPayload {
+            groups: vec![MergedChatGroup {
+                id: "g1".into(),
+                custom_name: "Alice".into(),
+                room_ids: vec!["!wa:ex".into(), "!tg:ex".into()],
+                default_room_id: Some("!wa:ex".into()),
+                updated_at_ms: 100,
+                is_auto_merged: false,
+                auto_merge_key: None,
+            }],
+            updated_at_ms: 100,
+            ..Default::default()
+        };
+
+        // Unknown group or non-member room is rejected without mutating timestamps.
+        assert!(!set_group_default_room(&mut payload, "missing", "!tg:ex", 200));
+        assert!(!set_group_default_room(&mut payload, "g1", "!sig:ex", 200));
+        assert_eq!(payload.updated_at_ms, 100);
+
+        // Already-default room is a no-op.
+        assert!(!set_group_default_room(&mut payload, "g1", "!wa:ex", 200));
+        assert_eq!(payload.updated_at_ms, 100);
+
+        // Valid change updates default_room_id and timestamps.
+        assert!(set_group_default_room(&mut payload, "g1", "!tg:ex", 300));
+        assert_eq!(payload.groups[0].default_room_id.as_deref(), Some("!tg:ex"));
+        assert_eq!(payload.groups[0].updated_at_ms, 300);
+        assert_eq!(payload.updated_at_ms, 300);
     }
 }

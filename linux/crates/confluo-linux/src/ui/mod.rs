@@ -11,16 +11,34 @@ use gtk4::prelude::*;
 
 pub const LOGO_BYTES: &[u8] = include_bytes!("../../../../assets/confluo_logo.png");
 
-/// Returns a CSS class slug for a `BridgeNetwork` (e.g., `net-bg-wa`).
-pub fn network_bg_class(net: BridgeNetwork) -> String {
-    format!("net-bg-{}", net.short_label().to_lowercase())
+/// Returns a CSS-safe lowercase slug for a `BridgeNetwork` (e.g., `wa`, `email`).
+pub fn network_css_slug(net: BridgeNetwork) -> String {
+    match net {
+        BridgeNetwork::Email => "email".to_string(),
+        _ => net
+            .short_label()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .collect::<String>()
+            .to_lowercase(),
+    }
 }
 
-/// Generates dynamic CSS rules for all 29 Confluo network brand colors.
+/// Returns a CSS class slug for a `BridgeNetwork` (e.g., `net-bg-wa`).
+pub fn network_bg_class(net: BridgeNetwork) -> String {
+    format!("net-bg-{}", network_css_slug(net))
+}
+
+/// Returns a CSS class slug for a `BridgeNetwork` colored dot (e.g., `net-dot-wa`).
+pub fn network_dot_class(net: BridgeNetwork) -> String {
+    format!("net-dot-{}", network_css_slug(net))
+}
+
+/// Generates dynamic CSS rules for all Confluo network brand colors.
 pub fn generate_network_css() -> String {
     let mut css = String::new();
     for &net in BridgeNetwork::ALL {
-        let slug = net.short_label().to_lowercase();
+        let slug = network_css_slug(net);
         let hex = net.badge_hex();
         css.push_str(&format!(
             ".net-bg-{slug} {{ background-color: {hex}; }}\n\
@@ -108,5 +126,23 @@ pub fn format_timestamp_ms(ts_ms: i64) -> String {
         dt.format("%H:%M").to_string()
     } else {
         dt.format("%d/%m").to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_network_css_slugs_are_valid_identifiers() {
+        for &net in BridgeNetwork::ALL {
+            let slug = network_css_slug(net);
+            assert!(
+                !slug.is_empty() && slug.chars().all(|c| c.is_ascii_alphanumeric()),
+                "invalid CSS slug {slug:?} for {net:?}"
+            );
+        }
+        assert_eq!(network_bg_class(BridgeNetwork::Email), "net-bg-email");
+        assert_eq!(network_dot_class(BridgeNetwork::Email), "net-dot-email");
     }
 }
