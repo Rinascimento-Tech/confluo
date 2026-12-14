@@ -27,6 +27,7 @@ from connectors.base import (
     parse_retry_after,
     validate_portal_base_url,
 )
+from connectors.session_rollback import SessionRollbackMixin
 
 EBAY_PROD_API_BASE = "https://api.ebay.com"
 EBAY_SANDBOX_API_BASE = "https://api.sandbox.ebay.com"
@@ -168,9 +169,24 @@ def _as_bool(value: Any) -> bool:
     return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
-class EbayConnector(BaseConnector):
+class EbayConnector(BaseConnector, SessionRollbackMixin):
     """Bridges eBay buyer/seller conversations via eBay Commerce Message API."""
 
+    session_attributes = (
+        "access_token",
+        "refresh_token",
+        "client_id",
+        "client_secret",
+        "redirect_uri",
+        "username",
+        "cookies",
+        "web_base_url",
+        "csrf_token",
+        "user_agent",
+        "sandbox",
+        "api_base_url",
+        "_conv_markers",
+    )
     name = "ebay"
     display_name = "eBay"
     bot_localpart = "ebaybot"
@@ -328,6 +344,9 @@ class EbayConnector(BaseConnector):
                 )
 
     async def login_with_input(self, raw_input: str) -> dict[str, Any]:
+        return await self._login_or_restore(lambda: self._login_with_input(raw_input))
+
+    async def _login_with_input(self, raw_input: str) -> dict[str, Any]:
         text = raw_input.strip()
         if not text:
             raise ValueError("Credenziali eBay vuote.")

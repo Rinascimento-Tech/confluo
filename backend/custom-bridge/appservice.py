@@ -531,7 +531,8 @@ class AppserviceBridge:
         bot_mxid = f"@{connector.bot_localpart}:{self.domain}"
         login_gen = self._session_generation.get(connector.name, 0)
         try:
-            session = await connector.login_with_input(credential_input)
+            async with self._connector_lock(connector):
+                session = await connector.login_with_input(credential_input)
             if self._session_generation.get(connector.name, 0) != login_gen:
                 await connector.logout()
                 return
