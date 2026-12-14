@@ -23,6 +23,23 @@ use crate::ui::{
 };
 
 const QUICK_BOT_COMMANDS: &[&str] = &["help", "login", "login-qr", "list-logins", "ping"];
+const SESSION_REVOKED_MESSAGE: &str = "Sessione scaduta o revocata. Accedi di nuovo.";
+const SESSION_EXPIRED_MESSAGE: &str = "Sessione scaduta. Accedi di nuovo per continuare.";
+
+fn session_ended_event(creds: &SessionCredentials, soft_logout: bool) -> UiEvent {
+    if soft_logout {
+        return UiEvent::SessionEnded {
+            message: SESSION_EXPIRED_MESSAGE.to_string(),
+            homeserver: Some(creds.homeserver.clone()),
+            user_id: Some(creds.user_id.clone()),
+        };
+    }
+    UiEvent::SessionEnded {
+        message: SESSION_REVOKED_MESSAGE.to_string(),
+        homeserver: None,
+        user_id: None,
+    }
+}
 
 pub struct MainWindow {
     pub window: adw::ApplicationWindow,
@@ -928,6 +945,18 @@ impl MainWindow {
                 self.update_sync_indicator(SyncStatus::Disconnected);
                 self.root_stack.set_visible_child_name("login");
             }
+            UiEvent::SessionEnded {
+                message,
+                homeserver,
+                user_id,
+            } => {
+                self.handle_event(UiEvent::LoggedOut, app);
+                self.login_view.show_session_ended(
+                    &message,
+                    homeserver.as_deref(),
+                    user_id.as_deref(),
+                );
+            }
         }
     }
 
@@ -1073,6 +1102,23 @@ impl MainWindow {
                         }
                         ctx.emit(UiEvent::SyncStatusChanged(SyncStatus::Running));
                         ctx.emit(UiEvent::SyncBatchReceived(batch));
+                    }
+                    Err(MatrixError::Unauthorized { soft_logout, .. }) => {
+                        {
+                            let mut data = ctx.data.lock().unwrap();
+                            if data.sync_generation != gen {
+                                break;
+                            }
+                            data.sync_generation += 1;
+                        }
+                        tracing::warn!(
+                            "Sync rejected with 401, ending session (soft_logout={soft_logout})"
+                        );
+                        SecretStore::clear_session_and_recovery_key().await;
+                        if ctx.data.lock().unwrap().sync_generation == gen + 1 {
+                            ctx.emit(session_ended_event(&creds, soft_logout));
+                        }
+                        break;
                     }
                     Err(err) => {
                         if ctx.data.lock().unwrap().sync_generation != gen {

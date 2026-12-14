@@ -15,7 +15,7 @@ public enum AppSection
     Settings,
 }
 
-public sealed class ConfluoViewModel : ObservableObject, IDisposable
+public sealed partial class ConfluoViewModel : ObservableObject, IDisposable
 {
     private readonly IMatrixClient _matrixClient;
     private readonly ICredentialStore _credentialStore;
@@ -496,7 +496,7 @@ public sealed class ConfluoViewModel : ObservableObject, IDisposable
 
     public async Task LogoutAsync(CancellationToken cancellationToken = default)
     {
-        StopSyncLoop();
+        await StopSyncLoopAsync();
         try
         {
             await _matrixClient.LogoutAsync(cancellationToken);
@@ -507,47 +507,7 @@ public sealed class ConfluoViewModel : ObservableObject, IDisposable
         }
 
         await _credentialStore.ClearAsync(cancellationToken);
-
-        _roomsById.Clear();
-        _messagesByRoom.Clear();
-        lock (_sttLock)
-        {
-            _transcriptionsByEventId.Clear();
-            _transcribingEventIds.Clear();
-            _transcriptionErrorsByEventId.Clear();
-        }
-        _prevBatchByRoom.Clear();
-        _typingByRoom.Clear();
-        _localMarkedUnread.Clear();
-        CancelAllBridgeCleanups();
-        _disconnectedNetworks.Clear();
-        _hiddenLeavingRoomIdsByNetwork.Clear();
-        _optimisticReadTracker.ClearAll();
-        _bridgeSyncTracker.Clear();
-        lock (_ownGhostLock)
-        {
-            _ownBridgeGhostIds = new HashSet<string>(StringComparer.Ordinal);
-            _confirmedOwnCustomGhosts.Clear();
-        }
-        _nextBatchToken = null;
-        _hasCompletedInitialSync = false;
-
-        RunOnUi(() =>
-        {
-            IsAuthenticated = false;
-            CurrentUserId = string.Empty;
-            HomeserverUrl = string.Empty;
-            DeviceId = string.Empty;
-            SyncStatus = SyncStatus.Disconnected;
-            ActiveRoom = null;
-            FilteredRooms.Clear();
-            ActiveMessages.Clear();
-            Bridges.Clear();
-            ComposerText = string.Empty;
-            ReplyToMessage = null;
-            EditingMessage = null;
-            ErrorMessage = null;
-        });
+        ResetSessionState();
     }
 
     public void StartSyncLoop()
@@ -621,6 +581,11 @@ public sealed class ConfluoViewModel : ObservableObject, IDisposable
             catch (OperationCanceledException)
             {
                 break;
+            }
+            catch (MatrixApiException ex) when (ex.IsSessionInvalid)
+            {
+                await EndInvalidatedSessionAsync(ex, ct).ConfigureAwait(false);
+                return;
             }
             catch (HttpRequestException ex)
             {

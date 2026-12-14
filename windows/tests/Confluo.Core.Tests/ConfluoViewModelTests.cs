@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Confluo.Core.Tests;
 
-public sealed class ConfluoViewModelTests
+public sealed partial class ConfluoViewModelTests
 {
     internal sealed class InMemoryCredentialStore : ICredentialStore
     {
@@ -380,7 +380,10 @@ public sealed class ConfluoViewModelTests
                 ct);
         };
 
-        using var vm = new ConfluoViewModel(fake, store);
+        using var vm = new ConfluoViewModel(
+            fake,
+            store,
+            clock: () => DateTimeOffset.FromUnixTimeMilliseconds(2000));
         vm.NewIncomingMessage += (_, message) => raisedEventIds.Add(message.EventId);
         await vm.TryRestoreSessionAsync();
         await secondBatchApplied.Task.WaitAsync(TimeSpan.FromSeconds(5));

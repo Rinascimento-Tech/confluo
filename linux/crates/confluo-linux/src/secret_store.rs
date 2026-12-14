@@ -166,4 +166,9 @@ impl SecretStore {
         }
         Self::delete_fallback("recovery.key");
     }
+
+    pub async fn clear_session_and_recovery_key() {
+        Self::clear_session().await;
+        Self::clear_recovery_key().await;
+    }
 }

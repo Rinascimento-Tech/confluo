@@ -88,6 +88,12 @@ public sealed partial class MainWindow : Window
             case nameof(ConfluoViewModel.IsAuthenticated):
                 UpdateShellVisibility();
                 break;
+            case nameof(ConfluoViewModel.EndedSessionNotice):
+                if (_viewModel.EndedSessionNotice is { } endedSessionNotice)
+                {
+                    LoginScreen.ShowSessionEnded(endedSessionNotice);
+                }
+                break;
             case nameof(ConfluoViewModel.SelectedSection):
                 UpdateSectionVisibility();
                 break;

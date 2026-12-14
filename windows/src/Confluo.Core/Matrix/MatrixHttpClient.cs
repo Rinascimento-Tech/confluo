@@ -1447,6 +1447,8 @@ public sealed class MatrixHttpClient : IMatrixClient
         }
 
         string? matrixError = null;
+        string? matrixErrorCode = null;
+        var isSoftLogout = false;
         try
         {
             using var doc = JsonDocument.Parse(body);
@@ -1454,16 +1456,23 @@ public sealed class MatrixHttpClient : IMatrixClient
             {
                 matrixError = errEl.GetString();
             }
+            if (doc.RootElement.TryGetProperty("errcode", out var errCodeEl))
+            {
+                matrixErrorCode = errCodeEl.GetString();
+            }
+            isSoftLogout = doc.RootElement.TryGetProperty("soft_logout", out var softLogoutEl) &&
+                softLogoutEl.ValueKind == JsonValueKind.True;
         }
         catch
         {
             // Ignore JSON parse errors on non-JSON error pages.
         }
 
-        throw new HttpRequestException(
+        throw new MatrixApiException(
             matrixError ?? $"Matrix API error {(int)response.StatusCode} ({response.ReasonPhrase})",
-            null,
-            response.StatusCode);
+            response.StatusCode,
+            matrixErrorCode,
+            isSoftLogout);
     }
 
     private static string GenerateTransactionId() =>
