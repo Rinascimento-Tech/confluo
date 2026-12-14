@@ -35,7 +35,8 @@ class ScheduledMessageWorker(
             ScheduledSendOutcome.RETRY -> Result.retry()
             ScheduledSendOutcome.GIVE_UP -> {
                 app.sessionStore.saveScheduledMessages(app.sessionStore.loadScheduledMessages().markedFailed(scheduleId))
-                showScheduledMessageFailedNotification(app, item)
+                val appLockEnabled = app.sessionStore.isAppLockEnabled()
+                showScheduledMessageFailedNotification(app, item, appLockEnabled = appLockEnabled)
                 Result.failure()
             }
         }
