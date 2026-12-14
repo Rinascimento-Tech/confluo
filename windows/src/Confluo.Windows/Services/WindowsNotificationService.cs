@@ -52,7 +52,9 @@ public sealed class WindowsNotificationService : IDisposable
                 .AddText(title)
                 .AddText(body)
                 .BuildNotification();
-            notification.Group = ToNotificationGroup(room.Id);
+            var group = ToNotificationGroup(room.Id);
+            notification.Tag = group;
+            notification.Group = group;
 
             AppNotificationManager.Default.Show(notification);
         }

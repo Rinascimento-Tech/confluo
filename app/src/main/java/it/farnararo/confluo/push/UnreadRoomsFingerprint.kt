@@ -103,6 +103,90 @@ internal fun encodeSeenUnreadState(state: Map<String, SeenUnreadState>): String 
         .sortedBy { it.key }
         .joinToString("\n") { (id, seen) -> "$id\t${seen.unreadCount}\t${seen.lastTimestampMs}" }
 
+/** Deterministic, collision-resistant notification ID for a single conversation. */
+internal fun roomNotificationId(roomId: String): Int = 20_000 + (roomId.hashCode() and 0x7FFF)
+
+internal data class RoomNotificationUpdate(
+    val room: ChatRoomSummary,
+    val silent: Boolean,
+)
+
+internal sealed interface SummaryNotificationAction {
+    data object NoOp : SummaryNotificationAction
+    data object Cancel : SummaryNotificationAction
+    data class Show(
+        val unreadRooms: List<ChatRoomSummary>,
+        val totalUnread: Int,
+        val silent: Boolean,
+    ) : SummaryNotificationAction
+}
+
+internal data class PerRoomNotificationPlan(
+    val postRooms: List<RoomNotificationUpdate>,
+    val cancelRoomIds: Set<String>,
+    val summary: SummaryNotificationAction,
+)
+
+/**
+ * Computes per-conversation notification updates and group summary actions so each unread
+ * conversation gets its own notification, reading one room cancels only that room, and
+ * untouched rooms are never re-alerted.
+ */
+internal fun resolvePerRoomNotificationPlan(
+    unreadRooms: List<ChatRoomSummary>,
+    previous: Map<String, SeenUnreadState>,
+    activeRoomIds: Set<String>,
+    hasActiveSummary: Boolean,
+    forceSilent: Boolean = false,
+): PerRoomNotificationPlan {
+    if (unreadRooms.isEmpty()) {
+        return PerRoomNotificationPlan(
+            postRooms = emptyList(),
+            cancelRoomIds = activeRoomIds,
+            summary = if (hasActiveSummary) SummaryNotificationAction.Cancel else SummaryNotificationAction.NoOp,
+        )
+    }
+
+    val unreadById = unreadRooms.associateBy { it.id }
+    val cancelRoomIds = activeRoomIds - unreadById.keys
+    val freshIds = if (forceSilent) {
+        emptySet()
+    } else {
+        roomsWithNewActivity(unreadRooms, previous).map { it.id }.toSet()
+    }
+
+    val postRooms = mutableListOf<RoomNotificationUpdate>()
+    for (room in unreadRooms.sortedBy { it.lastTimestampMs }) {
+        val currentState = SeenUnreadState(effectiveUnread(room), room.lastTimestampMs)
+        val prevState = previous[room.id]
+        when {
+            room.id in freshIds -> postRooms.add(RoomNotificationUpdate(room = room, silent = false))
+            room.id in activeRoomIds && prevState != currentState -> {
+                postRooms.add(RoomNotificationUpdate(room = room, silent = true))
+            }
+        }
+    }
+
+    val totalUnread = unreadRooms.sumOf { effectiveUnread(it) }
+    val summary = when {
+        unreadRooms.size >= 2 && (postRooms.isNotEmpty() || cancelRoomIds.isNotEmpty() || !hasActiveSummary) -> {
+            SummaryNotificationAction.Show(
+                unreadRooms = unreadRooms.sortedByDescending { it.lastTimestampMs },
+                totalUnread = totalUnread,
+                silent = true,
+            )
+        }
+        unreadRooms.size < 2 && hasActiveSummary -> SummaryNotificationAction.Cancel
+        else -> SummaryNotificationAction.NoOp
+    }
+
+    return PerRoomNotificationPlan(
+        postRooms = postRooms,
+        cancelRoomIds = cancelRoomIds,
+        summary = summary,
+    )
+}
+
 /** Righe non valide (es. il vecchio formato a fingerprint unico) vengono ignorate. */
 internal fun decodeSeenUnreadState(raw: String?): Map<String, SeenUnreadState> {
     if (raw.isNullOrBlank()) return emptyMap()
