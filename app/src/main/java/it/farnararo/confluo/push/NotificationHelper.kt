@@ -8,18 +8,23 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
 import androidx.core.content.ContextCompat
 import it.farnararo.confluo.ConfluoApp
 import it.farnararo.confluo.MainActivity
+import it.farnararo.confluo.model.ChatRoomSummary
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 object NotificationHelper {
-    private const val MESSAGE_NOTIFICATION_ID = 1001
+    private const val MESSAGE_SUMMARY_NOTIFICATION_ID = 1001
+    private const val MESSAGE_GROUP_KEY = "it.farnararo.confluo.MESSAGES"
+    private const val ROOM_NOTIFICATION_ID_BASE = 20_000
     private const val CHANNEL_ID = "confluo_messages"
     private const val CHANNEL_NAME = "Messaggi"
     private const val STATUS_CHANNEL_ID = "confluo_sync_status"
@@ -79,17 +84,18 @@ object NotificationHelper {
         if (current != previous) {
             app.sessionStore.setLastNotifiedEventId(encodeSeenUnreadState(current))
         }
-        val action = resolveUnreadNotificationAction(
+        val plan = resolvePerRoomNotificationPlan(
             unreadRooms = unreadRooms,
             previous = previous,
-            hasActiveNotification = isMessageNotificationActive(app),
+            activeRoomIds = activeConversationNotificationRoomIds(app),
+            hasActiveSummary = isSummaryNotificationActive(app),
         )
-        applyNotificationAction(app, action)
+        applyPerRoomNotificationPlan(app, plan)
     }
 
     /**
-     * Chiamato subito quando l'utente apre o segna come letta una chat: cancella o aggiorna
-     * silenziosamente la notifica di sistema senza aspettare il debounce del servizio di sync.
+     * Chiamato subito quando l'utente apre o segna come letta una chat: cancella solo la notifica
+     * di quella conversazione e aggiorna o rimuove silenziosamente il riepilogo di gruppo.
      */
     suspend fun syncNotificationAfterRead(app: ConfluoApp) = notifyMutex.withLock {
         val rooms = app.matrixManager.rooms.value
@@ -101,60 +107,209 @@ object NotificationHelper {
         if (pruned != previous) {
             app.sessionStore.setLastNotifiedEventId(encodeSeenUnreadState(pruned))
         }
-        if (unreadRooms.isEmpty()) {
-            NotificationManagerCompat.from(app).cancel(MESSAGE_NOTIFICATION_ID)
-            return@withLock
+        val plan = resolvePerRoomNotificationPlan(
+            unreadRooms = unreadRooms,
+            previous = previous,
+            activeRoomIds = activeConversationNotificationRoomIds(app),
+            hasActiveSummary = isSummaryNotificationActive(app),
+            forceSilent = true,
+        )
+        applyPerRoomNotificationPlan(app, plan)
+    }
+
+    private suspend fun applyPerRoomNotificationPlan(app: ConfluoApp, plan: PerRoomNotificationPlan) {
+        val manager = NotificationManagerCompat.from(app)
+        for (roomId in plan.cancelRoomIds) {
+            manager.cancel(roomId, ROOM_NOTIFICATION_ID_BASE)
         }
-        if (pruned == previous || !isMessageNotificationActive(app)) return@withLock
-        val totalUnread = unreadRooms.sumOf { effectiveUnread(it) }
-        applyNotificationAction(
-            app = app,
-            action = UnreadNotificationAction.Show(
-                topRoom = latestActiveRoom(unreadRooms),
-                totalUnread = totalUnread,
-                unreadRoomCount = unreadRooms.size,
-                silent = true,
-            ),
+        if (plan.postRooms.isEmpty() && plan.summary == SummaryNotificationAction.NoOp) {
+            return
+        }
+        val appLockEnabled = app.sessionStore.isAppLockEnabled()
+        for (update in plan.postRooms) {
+            showConversationNotification(
+                context = app,
+                room = update.room,
+                silent = update.silent,
+                appLockEnabled = appLockEnabled,
+            )
+        }
+        when (val summary = plan.summary) {
+            SummaryNotificationAction.NoOp -> Unit
+            SummaryNotificationAction.Cancel -> manager.cancel(MESSAGE_SUMMARY_NOTIFICATION_ID)
+            is SummaryNotificationAction.Show -> showGroupSummaryNotification(
+                context = app,
+                unreadRooms = summary.unreadRooms,
+                totalUnread = summary.totalUnread,
+                silent = summary.silent,
+                appLockEnabled = appLockEnabled,
+            )
+        }
+    }
+
+    private fun showConversationNotification(
+        context: Context,
+        room: ChatRoomSummary,
+        silent: Boolean,
+        appLockEnabled: Boolean,
+    ) {
+        if (!hasNotificationPermission(context)) return
+
+        val unread = effectiveUnread(room)
+        val title = "${room.network.displayName} • ${room.displayName}"
+        val body = room.lastMessage.ifBlank { "Nuovo messaggio" }
+        val content = buildNotificationContent(
+            title = title,
+            body = body,
+            unreadCount = unread,
+            appLockEnabled = appLockEnabled,
+        )
+        val pendingIntent = buildRoomPendingIntent(context, ROOM_NOTIFICATION_ID_BASE, room.id)
+        val publicNotification = buildPublicNotification(context, content.publicTitle, content.publicBody)
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.sym_action_chat)
+            .setContentTitle(content.title)
+            .setContentText(content.body)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(content.visibility)
+            .setPublicVersion(publicNotification)
+            .setGroup(MESSAGE_GROUP_KEY)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .addExtras(Bundle().apply { putString(EXTRA_ROOM_ID, room.id) })
+
+        if (!appLockEnabled) {
+            val me = Person.Builder().setName("Tu").build()
+            val sender = Person.Builder().setName(room.displayName).build()
+            val style = NotificationCompat.MessagingStyle(me)
+                .setConversationTitle(title)
+                .setGroupConversation(!room.isDirect)
+                .addMessage(
+                    body,
+                    room.lastTimestampMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
+                    sender,
+                )
+            builder.setStyle(style)
+        }
+        if (silent) {
+            builder.setSilent(true).setOnlyAlertOnce(true)
+        }
+        if (unread > 0) {
+            builder.setNumber(unread)
+        }
+        NotificationManagerCompat.from(context).notify(room.id, ROOM_NOTIFICATION_ID_BASE, builder.build())
+    }
+
+    private fun showGroupSummaryNotification(
+        context: Context,
+        unreadRooms: List<ChatRoomSummary>,
+        totalUnread: Int,
+        silent: Boolean,
+        appLockEnabled: Boolean,
+    ) {
+        if (!hasNotificationPermission(context)) return
+
+        val summaryTitle = if (appLockEnabled) {
+            "Confluo"
+        } else {
+            "$totalUnread nuovi messaggi in ${unreadRooms.size} chat"
+        }
+        val summaryBody = if (appLockEnabled) {
+            "$totalUnread nuovi messaggi"
+        } else {
+            unreadRooms.take(3).joinToString(", ") { it.displayName }
+        }
+        val pendingIntent = buildRoomPendingIntent(context, MESSAGE_SUMMARY_NOTIFICATION_ID, roomId = null)
+        val publicNotification = buildPublicNotification(context, "Confluo", "$totalUnread nuovi messaggi")
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.sym_action_chat)
+            .setContentTitle(summaryTitle)
+            .setContentText(summaryBody)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicNotification)
+            .setGroup(MESSAGE_GROUP_KEY)
+            .setGroupSummary(true)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+            .setAutoCancel(true)
+            .setNumber(totalUnread)
+            .setContentIntent(pendingIntent)
+
+        if (!appLockEnabled) {
+            val inboxStyle = NotificationCompat.InboxStyle()
+                .setBigContentTitle(summaryTitle)
+            unreadRooms.take(5).forEach { room ->
+                val preview = room.lastMessage.ifBlank { "Nuovo messaggio" }
+                inboxStyle.addLine("${room.displayName}: $preview")
+            }
+            builder.setStyle(inboxStyle)
+        }
+        if (silent) {
+            builder.setSilent(true).setOnlyAlertOnce(true)
+        }
+        NotificationManagerCompat.from(context).notify(MESSAGE_SUMMARY_NOTIFICATION_ID, builder.build())
+    }
+
+    private fun hasNotificationPermission(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun buildRoomPendingIntent(
+        context: Context,
+        requestCode: Int,
+        roomId: String?,
+    ): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (!roomId.isNullOrBlank()) {
+                data = Uri.parse("confluo://room/${Uri.encode(roomId)}")
+                putExtra(EXTRA_ROOM_ID, roomId)
+            }
+        }
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
     }
 
-    private suspend fun applyNotificationAction(app: ConfluoApp, action: UnreadNotificationAction) {
-        when (action) {
-            UnreadNotificationAction.NoOp -> Unit
-            UnreadNotificationAction.Cancel -> {
-                NotificationManagerCompat.from(app).cancel(MESSAGE_NOTIFICATION_ID)
-            }
-            is UnreadNotificationAction.Show -> {
-                val top = action.topRoom
-                val title = if (action.unreadRoomCount == 1) {
-                    "${top.network.displayName} • ${top.displayName}"
-                } else {
-                    "${action.totalUnread} nuovi messaggi in ${action.unreadRoomCount} chat"
-                }
-                val body = top.lastMessage.ifBlank { "Nuovo messaggio" }
-                val appLockEnabled = app.sessionStore.isAppLockEnabled()
-                showMessageNotification(
-                    context = app,
-                    notificationId = MESSAGE_NOTIFICATION_ID,
-                    title = title,
-                    body = body,
-                    // Con una sola chat il tocco apre direttamente quella chat.
-                    roomId = top.id.takeIf { action.unreadRoomCount == 1 },
-                    extraRoomId = top.id,
-                    silent = action.silent,
-                    badgeCount = action.totalUnread,
-                    appLockEnabled = appLockEnabled,
-                )
-            }
-        }
-    }
+    private fun buildPublicNotification(
+        context: Context,
+        publicTitle: String,
+        publicBody: String,
+    ): Notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        .setSmallIcon(android.R.drawable.sym_action_chat)
+        .setContentTitle(publicTitle)
+        .setContentText(publicBody)
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
+        .setAutoCancel(true)
+        .build()
 
-    private fun isMessageNotificationActive(context: Context): Boolean {
+    private fun isSummaryNotificationActive(context: Context): Boolean {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             ?: return false
         return runCatching {
-            manager.activeNotifications.any { it.id == MESSAGE_NOTIFICATION_ID }
+            manager.activeNotifications.any { it.id == MESSAGE_SUMMARY_NOTIFICATION_ID }
         }.getOrDefault(false)
+    }
+
+    private fun activeConversationNotificationRoomIds(context: Context): Set<String> {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            ?: return emptySet()
+        return runCatching {
+            manager.activeNotifications
+                .filter { it.id == ROOM_NOTIFICATION_ID_BASE }
+                .mapNotNull { it.tag?.takeIf(String::isNotBlank) }
+                .toSet()
+        }.getOrDefault(emptySet())
     }
 
     /** Rimuove le notifiche dell'account (al logout). */
@@ -189,6 +344,7 @@ object NotificationHelper {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             if (!roomId.isNullOrBlank()) {
+                data = Uri.parse("confluo://room/${Uri.encode(roomId)}")
                 putExtra(EXTRA_ROOM_ID, roomId)
             }
         }
