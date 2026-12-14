@@ -31,6 +31,7 @@ from connectors.vinted import VintedConnector
 from connectors.wallapop import WallapopConnector
 from matrix_api import MatrixAppserviceClient
 from store import BridgeStore
+from transaction_retry import RetryableTransactionError, TransactionState, is_retryable_error
 
 logging.basicConfig(
     level=(os.getenv("LOG_LEVEL") or "INFO").upper(),
@@ -88,6 +89,7 @@ class AppserviceBridge:
         self._connector_locks: dict[str, asyncio.Lock] = {}
         self._background_tasks: set[asyncio.Task[Any]] = set()
         self._txn_inflight: dict[str, asyncio.Task[None]] = {}
+        self._txn_states: dict[str, TransactionState] = {}
         self._sync_failures: dict[str, int] = {}
         self._next_poll_at: dict[str, float] = {}
         self._session_alerted: set[str] = set()
@@ -168,7 +170,7 @@ class AppserviceBridge:
         rimandare i messaggi sui portali.
         """
         if txn_id is None:
-            await self._process_events(events)
+            await self._process_events(events, TransactionState())
             return
         if self.store.is_transaction_processed(txn_id):
             log.info("Ignoring already processed transaction %s", txn_id)
@@ -181,18 +183,37 @@ class AppserviceBridge:
         await asyncio.shield(task)
 
     async def _process_transaction(self, txn_id: str, events: list[dict[str, Any]]) -> None:
+        state = self._txn_states.setdefault(txn_id, TransactionState())
+        state.attempts += 1
         try:
-            await self._process_events(events)
-            self.store.mark_transaction_processed(txn_id)
+            await self._process_events(events, state)
+        except RetryableTransactionError:
+            if not state.is_exhausted:
+                raise
+            log.error("Giving up on transaction %s after %d attempts", txn_id, state.attempts)
         finally:
             self._txn_inflight.pop(txn_id, None)
+        self.store.mark_transaction_processed(txn_id)
+        self._txn_states.pop(txn_id, None)
 
-    async def _process_events(self, events: list[dict[str, Any]]) -> None:
+    async def _process_events(self, events: list[dict[str, Any]], state: TransactionState) -> None:
         for event in events:
-            try:
-                await self._handle_event(event)
-            except Exception:
-                log.exception("Failed handling Matrix event %s", event.get("event_id"))
+            await self._handle_event_once(event, state)
+
+    async def _handle_event_once(self, event: dict[str, Any], state: TransactionState) -> None:
+        event_id = str(event.get("event_id") or "")
+        if state.is_handled(event_id):
+            return
+        try:
+            await self._handle_event(event)
+        except Exception as exc:
+            if is_retryable_error(exc):
+                log.warning("Retryable failure handling Matrix event %s: %s", event_id, exc)
+                raise RetryableTransactionError(
+                    f"Matrix event {event_id} failed with a retryable error"
+                ) from exc
+            log.exception("Failed handling Matrix event %s", event_id)
+        state.mark_handled(event_id)
 
     async def _handle_event(self, event: dict[str, Any]) -> None:
         etype = event.get("type")
@@ -805,7 +826,10 @@ def create_web_app(bridge: AppserviceBridge) -> web.Application:
         except ValueError:
             return web.json_response({"errcode": "M_NOT_JSON"}, status=400)
         events = payload.get("events") or []
-        await bridge.handle_transaction(events, txn_id=request.match_info["txn_id"])
+        try:
+            await bridge.handle_transaction(events, txn_id=request.match_info["txn_id"])
+        except RetryableTransactionError as exc:
+            return web.json_response({"errcode": "M_UNKNOWN", "error": str(exc)}, status=500)
         return web.json_response({})
 
     async def handle_user_query(request: web.Request) -> web.Response:
