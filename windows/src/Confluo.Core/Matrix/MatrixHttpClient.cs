@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using Confluo.Core.Mentions;
 using Confluo.Core.Models;
 using Confluo.Core.Receipts;
 
@@ -285,9 +286,19 @@ public sealed class MatrixHttpClient : IMatrixClient
         return new RoomTimelinePage(roomId, messages, endToken);
     }
 
-    public async Task<string> SendTextMessageAsync(
+    public Task<string> SendTextMessageAsync(
         string roomId,
         string body,
+        string? replyToEventId = null,
+        string? replyToSender = null,
+        string? replyToBody = null,
+        CancellationToken cancellationToken = default) =>
+        SendTextMessageWithMentionsAsync(roomId, body, null, replyToEventId, replyToSender, replyToBody, cancellationToken);
+
+    public async Task<string> SendTextMessageWithMentionsAsync(
+        string roomId,
+        string body,
+        IReadOnlyList<MentionCandidate>? mentions,
         string? replyToEventId = null,
         string? replyToSender = null,
         string? replyToBody = null,
@@ -300,6 +311,17 @@ public sealed class MatrixHttpClient : IMatrixClient
             ["msgtype"] = "m.text",
             ["body"] = body,
         };
+
+        var mentionPayload = MentionPolicy.BuildOutgoingPayload(body, mentions);
+        if (!string.IsNullOrEmpty(mentionPayload.FormattedHtml) && mentionPayload.MentionedUserIds.Count > 0)
+        {
+            content["format"] = "org.matrix.custom.html";
+            content["formatted_body"] = mentionPayload.FormattedHtml;
+            content["m.mentions"] = new Dictionary<string, object?>
+            {
+                ["user_ids"] = mentionPayload.MentionedUserIds,
+            };
+        }
 
         if (!string.IsNullOrEmpty(replyToEventId))
         {

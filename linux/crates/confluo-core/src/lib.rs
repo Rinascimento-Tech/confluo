@@ -1,6 +1,7 @@
 pub mod attachments;
 pub mod detector;
 pub mod matrix;
+pub mod mentions;
 pub mod models;
 pub mod pairing;
 pub mod policy;

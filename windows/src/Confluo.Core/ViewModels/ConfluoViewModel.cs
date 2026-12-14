@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Confluo.Core.Attachments;
 using Confluo.Core.Matrix;
+using Confluo.Core.Mentions;
 using Confluo.Core.Models;
 using Confluo.Core.Notifications;
 using Confluo.Core.Receipts;
@@ -1199,9 +1200,16 @@ public sealed partial class ConfluoViewModel : ObservableObject, IDisposable
             roomMsgs.Add(optimistic);
             RunOnUi(() => SyncActiveMessagesCollection(room.Id));
 
-            var eventId = await _matrixClient.SendTextMessageAsync(
+            var mentionCandidates = roomMsgs
+                .Where(m => !m.IsOwn && !string.IsNullOrWhiteSpace(m.SenderId) && !string.IsNullOrWhiteSpace(m.SenderName))
+                .Select(m => new MentionCandidate(m.SenderId, m.SenderName))
+                .DistinctBy(c => c.UserId)
+                .ToList();
+
+            var eventId = await _matrixClient.SendTextMessageWithMentionsAsync(
                 room.Id,
                 text,
+                mentionCandidates,
                 replyTarget?.EventId,
                 replyTarget?.SenderName,
                 replyTarget?.Body,

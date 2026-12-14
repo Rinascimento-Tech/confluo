@@ -111,6 +111,8 @@ import org.matrix.rustcomponents.sdk.TimelineListener
 import org.matrix.rustcomponents.sdk.UploadParameters
 import org.matrix.rustcomponents.sdk.UploadSource
 import org.matrix.rustcomponents.sdk.VerificationState
+import org.matrix.rustcomponents.sdk.Mentions
+import org.matrix.rustcomponents.sdk.messageEventContentFromHtml
 import org.matrix.rustcomponents.sdk.messageEventContentFromMarkdown
 import java.io.File
 import java.util.Locale
@@ -2922,9 +2924,20 @@ class MatrixClientManager(
         return null to "In risposta a un messaggio"
     }
 
-    suspend fun sendText(timeline: Timeline, text: String, replyToEventId: String?): SendHandle =
+    suspend fun sendText(
+        timeline: Timeline,
+        text: String,
+        replyToEventId: String?,
+        mentions: List<MentionCandidate> = emptyList(),
+    ): SendHandle =
         withContext(Dispatchers.IO) {
-            val content = messageEventContentFromMarkdown(text)
+            val payload = MentionPolicy.buildOutgoingPayload(text, mentions)
+            val content = if (payload.formattedHtml != null && payload.mentionedUserIds.isNotEmpty()) {
+                messageEventContentFromHtml(payload.plainBody, payload.formattedHtml)
+                    .withMentions(Mentions(userIds = payload.mentionedUserIds, room = false))
+            } else {
+                messageEventContentFromMarkdown(text)
+            }
             if (replyToEventId != null) {
                 timeline.sendReply(content, replyToEventId)
             } else {
