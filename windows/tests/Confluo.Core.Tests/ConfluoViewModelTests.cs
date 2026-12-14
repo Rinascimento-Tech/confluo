@@ -288,6 +288,141 @@ public sealed class ConfluoViewModelTests
         Assert.Equal(new string?[] { null, "batch_1" }, seenTokens);
     }
 
+    private static SessionCredentials MakeStoredSession(string? syncToken) =>
+        new("https://matrix.example.org", "@me:example.org", "access-token", "DEVICE", syncToken);
+
+    private static ChatMessage MakeIncomingMessage(string roomId, string eventId, long timestampMs) =>
+        new(
+            Id: eventId,
+            EventId: eventId,
+            SenderId: "@alice:example.org",
+            SenderName: "Alice",
+            SenderAvatarUrl: null,
+            IsOwn: false,
+            TimestampMs: timestampMs,
+            Body: "hello",
+            Kind: MessageKind.Text,
+            RoomId: roomId);
+
+    private static RoomSyncUpdate MakeRoomWithMessage(string roomId, ChatMessage message)
+    {
+        var room = MakeRoom(roomId, "Marco", BridgeNetwork.WhatsApp, message.TimestampMs);
+        return room with { TimelineMessages = new[] { message } };
+    }
+
+    [Fact]
+    public async Task TryRestoreSession_StartsFullSyncIgnoringPersistedSyncToken()
+    {
+        var fake = new FakeMatrixClient();
+        var store = new InMemoryCredentialStore();
+        await store.SaveAsync(MakeStoredSession("persisted_token"));
+        var seenTokens = new List<string?>();
+        var secondSyncStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        fake.SyncHandler = (since, _, ct) =>
+        {
+            seenTokens.Add(since);
+            if (seenTokens.Count == 1)
+            {
+                return Task.FromResult(new SyncResult(
+                    "batch_1", Array.Empty<RoomSyncUpdate>(), Array.Empty<string>(), Array.Empty<string>()));
+            }
+
+            secondSyncStarted.TrySetResult(true);
+            return Task.Delay(Timeout.Infinite, ct).ContinueWith(
+                _ => new SyncResult("batch_2", Array.Empty<RoomSyncUpdate>(), Array.Empty<string>(), Array.Empty<string>()),
+                ct);
+        };
+
+        using var vm = new ConfluoViewModel(fake, store);
+        var restored = await vm.TryRestoreSessionAsync();
+        await secondSyncStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        vm.StopSyncLoop();
+
+        Assert.True(restored);
+        Assert.Equal(new string?[] { null, "batch_1" }, seenTokens);
+    }
+
+    [Fact]
+    public async Task TryRestoreSession_TreatsFirstBatchAsInitialAndNotifiesOnlyLaterMessages()
+    {
+        var fake = new FakeMatrixClient();
+        var store = new InMemoryCredentialStore();
+        await store.SaveAsync(MakeStoredSession("persisted_token"));
+        var raisedEventIds = new List<string?>();
+        var secondBatchApplied = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var syncCalls = 0;
+
+        fake.SyncHandler = (_, _, ct) =>
+        {
+            syncCalls++;
+            if (syncCalls == 1)
+            {
+                return Task.FromResult(new SyncResult(
+                    "batch_1",
+                    new[] { MakeRoomWithMessage("!r1", MakeIncomingMessage("!r1", "$old", 1000)) },
+                    Array.Empty<string>(),
+                    Array.Empty<string>()));
+            }
+
+            if (syncCalls == 2)
+            {
+                return Task.FromResult(new SyncResult(
+                    "batch_2",
+                    new[] { MakeRoomWithMessage("!r1", MakeIncomingMessage("!r1", "$new", 2000)) },
+                    Array.Empty<string>(),
+                    Array.Empty<string>()));
+            }
+
+            secondBatchApplied.TrySetResult(true);
+            return Task.Delay(Timeout.Infinite, ct).ContinueWith(
+                _ => new SyncResult("batch_3", Array.Empty<RoomSyncUpdate>(), Array.Empty<string>(), Array.Empty<string>()),
+                ct);
+        };
+
+        using var vm = new ConfluoViewModel(fake, store);
+        vm.NewIncomingMessage += (_, message) => raisedEventIds.Add(message.EventId);
+        await vm.TryRestoreSessionAsync();
+        await secondBatchApplied.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        vm.StopSyncLoop();
+
+        Assert.Equal(new string?[] { "$new" }, raisedEventIds);
+    }
+
+    [Fact]
+    public async Task SyncLoop_DoesNotRewriteCredentialStoreOnEachBatch()
+    {
+        var fake = new FakeMatrixClient();
+        var store = new InMemoryCredentialStore();
+        var session = MakeStoredSession(null);
+        await store.SaveAsync(session);
+        var secondSyncStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var syncCalls = 0;
+
+        fake.SyncHandler = (_, _, ct) =>
+        {
+            syncCalls++;
+            if (syncCalls == 1)
+            {
+                return Task.FromResult(new SyncResult(
+                    "batch_1", Array.Empty<RoomSyncUpdate>(), Array.Empty<string>(), Array.Empty<string>()));
+            }
+
+            secondSyncStarted.TrySetResult(true);
+            return Task.Delay(Timeout.Infinite, ct).ContinueWith(
+                _ => new SyncResult("batch_2", Array.Empty<RoomSyncUpdate>(), Array.Empty<string>(), Array.Empty<string>()),
+                ct);
+        };
+
+        using var vm = new ConfluoViewModel(fake, store);
+        await vm.TryRestoreSessionAsync();
+        await secondSyncStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        vm.StopSyncLoop();
+
+        Assert.Same(session, store.Stored);
+        Assert.Null(store.Stored!.SyncToken);
+    }
+
     [Fact]
     public async Task SyncLoop_KeepsPreviousTokenAndReappliesBatchWhenApplyThrows()
     {

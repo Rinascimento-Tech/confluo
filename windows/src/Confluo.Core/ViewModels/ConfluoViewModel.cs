@@ -396,7 +396,8 @@ public sealed class ConfluoViewModel : ObservableObject, IDisposable
         }
 
         _matrixClient.RestoreSession(saved);
-        _nextBatchToken = saved.SyncToken;
+        _nextBatchToken = null;
+        _hasCompletedInitialSync = false;
         RunOnUi(() =>
         {
             CurrentUserId = saved.UserId;
@@ -591,11 +592,6 @@ public sealed class ConfluoViewModel : ObservableObject, IDisposable
                     }
                 }, ct).ConfigureAwait(false);
                 hadSyncError = false;
-
-                if (_matrixClient.CurrentSession is { } session && !string.IsNullOrEmpty(result.NextBatch))
-                {
-                    await _credentialStore.SaveAsync(session with { SyncToken = result.NextBatch }, ct).ConfigureAwait(false);
-                }
 
                 if (tokenStalled)
                 {
