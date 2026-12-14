@@ -644,6 +644,42 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private async void MessageMediaSave_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: ChatMessage msg } button || !msg.HasMedia)
+        {
+            return;
+        }
+
+        var originalContent = button.Content;
+        button.IsEnabled = false;
+        button.Content = "Salvataggio...";
+        try
+        {
+            var savedPath = await _viewModel.SaveMediaToDownloadsAsync(msg);
+            if (ReferenceEquals(button.DataContext, msg))
+            {
+                button.Content = originalContent;
+                ToolTipService.SetToolTip(button, $"Salvato in {savedPath}");
+            }
+        }
+        catch (Exception ex)
+        {
+            if (ReferenceEquals(button.DataContext, msg))
+            {
+                button.Content = originalContent;
+            }
+            _viewModel.ErrorMessage = $"Impossibile salvare il media: {ex.Message}";
+        }
+        finally
+        {
+            if (ReferenceEquals(button.DataContext, msg))
+            {
+                button.IsEnabled = true;
+            }
+        }
+    }
+
     private void GlobalErrorBar_Closed(InfoBar sender, InfoBarClosedEventArgs args) => _viewModel.ErrorMessage = null;
 
     private async void LoadOlder_Click(object sender, RoutedEventArgs e) => await _viewModel.LoadOlderMessagesAsync();

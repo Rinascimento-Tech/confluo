@@ -1695,9 +1695,12 @@ impl MainWindow {
                     bubble.append(&media_box);
 
                     let ctx_dl = self.ctx.clone();
+                    let ctx_save_img = self.ctx.clone();
                     let mxc = mxc_url.clone();
                     let fname = msg.filename.clone().or_else(|| Some(msg.body.clone()));
+                    let fname_save = fname.clone();
                     let mime = msg.mime_type.clone();
+                    let mime_save = mime.clone();
                     let box_ref = media_box.clone();
                     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Result<std::path::PathBuf, String>>();
                     self.ctx.runtime.spawn(async move {
@@ -1723,6 +1726,42 @@ impl MainWindow {
                                     pic.add_controller(click);
                                     pic.set_tooltip_text(Some("Clicca per aprire l'immagine"));
                                     box_ref.append(&pic);
+
+                                    let save_btn = gtk4::Button::with_label("Salva in Download");
+                                    save_btn.add_css_class("flat");
+                                    save_btn.set_halign(gtk4::Align::Start);
+                                    let save_path = path.clone();
+                                    let save_name = fname_save.clone();
+                                    let save_mime = mime_save.clone();
+                                    let ctx_save = ctx_save_img.clone();
+                                    save_btn.connect_clicked(move |btn| {
+                                        btn.set_sensitive(false);
+                                        let save_path = save_path.clone();
+                                        let save_name = save_name.clone();
+                                        let save_mime = save_mime.clone();
+                                        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Result<std::path::PathBuf, String>>();
+                                        ctx_save.runtime.spawn(async move {
+                                            let res = tokio::task::spawn_blocking(move || {
+                                                save_cached_file_to_downloads(&save_path, save_name.as_deref(), save_mime.as_deref())
+                                            })
+                                            .await
+                                            .map_err(|e| e.to_string())
+                                            .and_then(|inner| inner);
+                                            let _ = tx.send(res);
+                                        });
+                                        let btn_ref = btn.clone();
+                                        let ctx_err = ctx_save.clone();
+                                        gtk4::glib::spawn_future_local(async move {
+                                            if let Some(res) = rx.recv().await {
+                                                match res {
+                                                    Ok(_) => btn_ref.set_label("Salvato in Download"),
+                                                    Err(err) => ctx_err.emit(UiEvent::ErrorToast(format!("Errore salvataggio: {err}"))),
+                                                }
+                                            }
+                                            btn_ref.set_sensitive(true);
+                                        });
+                                    });
+                                    box_ref.append(&save_btn);
                                 }
                                 Err(err) => {
                                     let err_lbl = gtk4::Label::new(Some(&format!("🖼️ Immagine non disponibile: {err}")));
@@ -1938,33 +1977,78 @@ impl MainWindow {
                         msg.filename.as_deref().unwrap_or(&msg.body)
                     ));
                     open_btn.add_css_class("confluo-cmd-chip");
+                    let save_btn = gtk4::Button::from_icon_name("document-save-symbolic");
+                    save_btn.add_css_class("flat");
+                    save_btn.set_tooltip_text(Some("Salva in Download"));
                     row.append(&open_btn);
+                    row.append(&save_btn);
                     bubble.append(&row);
 
                     let ctx_bg = self.ctx.clone();
                     let mxc = mxc_url.clone();
                     let fname = msg.filename.clone().or_else(|| Some(msg.body.clone()));
                     let mime = msg.mime_type.clone();
-                    open_btn.connect_clicked(move |_| {
-                        let ctx_dl = ctx_bg.clone();
-                        let mxc_dl = mxc.clone();
-                        let fname_dl = fname.clone();
-                        let mime_dl = mime.clone();
-                        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Result<std::path::PathBuf, String>>();
-                        ctx_bg.runtime.spawn(async move {
-                            let res = fetch_or_cached_media(ctx_dl, mxc_dl, fname_dl, mime_dl).await;
-                            let _ = tx.send(res);
-                        });
-                        let ctx_err = ctx_bg.clone();
-                        gtk4::glib::spawn_future_local(async move {
-                            if let Some(res) = rx.recv().await {
-                                match res {
-                                    Ok(path) => open_file_externally(&path),
-                                    Err(err) => ctx_err.emit(UiEvent::ErrorToast(format!("Errore file: {err}"))),
+                    {
+                        let ctx_bg = ctx_bg.clone();
+                        let mxc = mxc.clone();
+                        let fname = fname.clone();
+                        let mime = mime.clone();
+                        open_btn.connect_clicked(move |_| {
+                            let ctx_dl = ctx_bg.clone();
+                            let mxc_dl = mxc.clone();
+                            let fname_dl = fname.clone();
+                            let mime_dl = mime.clone();
+                            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Result<std::path::PathBuf, String>>();
+                            ctx_bg.runtime.spawn(async move {
+                                let res = fetch_or_cached_media(ctx_dl, mxc_dl, fname_dl, mime_dl).await;
+                                let _ = tx.send(res);
+                            });
+                            let ctx_err = ctx_bg.clone();
+                            gtk4::glib::spawn_future_local(async move {
+                                if let Some(res) = rx.recv().await {
+                                    match res {
+                                        Ok(path) => open_file_externally(&path),
+                                        Err(err) => ctx_err.emit(UiEvent::ErrorToast(format!("Errore file: {err}"))),
+                                    }
                                 }
-                            }
+                            });
                         });
-                    });
+                    }
+                    {
+                        save_btn.connect_clicked(move |btn| {
+                            btn.set_sensitive(false);
+                            let ctx_dl = ctx_bg.clone();
+                            let mxc_dl = mxc.clone();
+                            let fname_dl = fname.clone();
+                            let mime_dl = mime.clone();
+                            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Result<std::path::PathBuf, String>>();
+                            let fname_save = fname.clone();
+                            let mime_save = mime.clone();
+                            ctx_bg.runtime.spawn(async move {
+                                let res = match fetch_or_cached_media(ctx_dl, mxc_dl, fname_dl, mime_dl).await {
+                                    Ok(path) => tokio::task::spawn_blocking(move || {
+                                        save_cached_file_to_downloads(&path, fname_save.as_deref(), mime_save.as_deref())
+                                    })
+                                    .await
+                                    .map_err(|e| e.to_string())
+                                    .and_then(|inner| inner),
+                                    Err(err) => Err(err),
+                                };
+                                let _ = tx.send(res);
+                            });
+                            let ctx_err = ctx_bg.clone();
+                            let btn_ref = btn.clone();
+                            gtk4::glib::spawn_future_local(async move {
+                                if let Some(res) = rx.recv().await {
+                                    match res {
+                                        Ok(_) => btn_ref.set_icon_name("emblem-ok-symbolic"),
+                                        Err(err) => ctx_err.emit(UiEvent::ErrorToast(format!("Errore salvataggio: {err}"))),
+                                    }
+                                }
+                                btn_ref.set_sensitive(true);
+                            });
+                        });
+                    }
                 }
                 _ => {
                     let body_lbl = gtk4::Label::new(Some(&msg.body));
@@ -2887,35 +2971,6 @@ fn make_filter_chip(net: Option<BridgeNetwork>, active: bool) -> gtk4::Button {
     btn
 }
 
-fn extension_for_media(filename: Option<&str>, mime_type: Option<&str>) -> &'static str {
-    if let Some(name) = filename {
-        let lower = name.to_lowercase();
-        for ext in [
-            "png", "jpg", "jpeg", "webp", "gif", "bmp", "mp4", "mov", "webm", "mkv", "avi",
-            "mp3", "ogg", "opus", "wav", "m4a", "flac", "pdf", "zip", "txt",
-        ] {
-            if lower.ends_with(&format!(".{ext}")) {
-                return ext;
-            }
-        }
-    }
-    match mime_type.unwrap_or("").to_lowercase().as_str() {
-        "image/png" => "png",
-        "image/jpeg" => "jpg",
-        "image/webp" => "webp",
-        "image/gif" => "gif",
-        "video/mp4" => "mp4",
-        "video/quicktime" => "mov",
-        "video/webm" => "webm",
-        "audio/mpeg" => "mp3",
-        "audio/ogg" | "audio/opus" => "ogg",
-        "audio/wav" => "wav",
-        "audio/mp4" => "m4a",
-        "application/pdf" => "pdf",
-        _ => "bin",
-    }
-}
-
 fn media_cache_path(
     mxc_url: &str,
     filename: Option<&str>,
@@ -2927,8 +2982,22 @@ fn media_cache_path(
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect();
-    let ext = extension_for_media(filename, mime_type);
+    let ext = confluo_core::attachments::extension_for_media(filename, mime_type);
     dir.join(format!("{safe_key}.{ext}"))
+}
+
+fn save_cached_file_to_downloads(
+    cached_path: &std::path::Path,
+    filename: Option<&str>,
+    mime_type: Option<&str>,
+) -> Result<std::path::PathBuf, String> {
+    let downloads_dir = gtk4::glib::user_special_dir(gtk4::glib::UserDirectory::Downloads)
+        .unwrap_or_else(|| gtk4::glib::home_dir().join("Downloads"));
+    std::fs::create_dir_all(&downloads_dir).map_err(|e| e.to_string())?;
+    let safe_name = confluo_core::attachments::sanitize_attachment_filename(filename, mime_type);
+    let dest = confluo_core::attachments::unique_download_path(&downloads_dir, &safe_name);
+    std::fs::copy(cached_path, &dest).map_err(|e| e.to_string())?;
+    Ok(dest)
 }
 
 async fn fetch_or_cached_media(
@@ -2956,9 +3025,19 @@ async fn fetch_or_cached_media(
     if let Some(parent) = path.parent() {
         let _ = tokio::fs::create_dir_all(parent).await;
     }
-    tokio::fs::write(&path, &bytes)
-        .await
-        .map_err(|e| e.to_string())?;
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_path = path.with_extension(format!("tmp.{}.{nonce}", std::process::id()));
+    if let Err(err) = tokio::fs::write(&tmp_path, &bytes).await {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        return Err(err.to_string());
+    }
+    if let Err(err) = tokio::fs::rename(&tmp_path, &path).await {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        return Err(err.to_string());
+    }
     Ok(path)
 }
 

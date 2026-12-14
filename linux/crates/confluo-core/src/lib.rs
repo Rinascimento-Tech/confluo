@@ -1,3 +1,4 @@
+pub mod attachments;
 pub mod detector;
 pub mod matrix;
 pub mod models;

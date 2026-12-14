@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Confluo.Core.Attachments;
 using Confluo.Core.Matrix;
 using Confluo.Core.Models;
 using Confluo.Core.Notifications;
@@ -1279,7 +1280,7 @@ public sealed partial class ConfluoViewModel : ObservableObject, IDisposable
             .TrimStart('m', 'x', 'c', ':', '/')
             .Select(ch => char.IsLetterOrDigit(ch) || ch is '-' or '_' ? ch : '_')
             .ToArray());
-        var ext = ResolveMediaExtension(message.FileName, message.MimeType, message.Kind);
+        var ext = AttachmentPolicy.ResolveMediaExtension(message.FileName, message.MimeType, message.Kind);
         var targetPath = Path.Combine(cacheDir, $"{safeKey}.{ext}");
 
         if (File.Exists(targetPath) && new FileInfo(targetPath).Length > 0)
@@ -1294,45 +1295,50 @@ public sealed partial class ConfluoViewModel : ObservableObject, IDisposable
         }
 
         var tempPath = $"{targetPath}.{Guid.NewGuid():N}.tmp";
-        await File.WriteAllBytesAsync(tempPath, bytes, cancellationToken);
-        File.Move(tempPath, targetPath, overwrite: true);
+        try
+        {
+            await File.WriteAllBytesAsync(tempPath, bytes, cancellationToken);
+            File.Move(tempPath, targetPath, overwrite: true);
+        }
+        catch
+        {
+            try
+            {
+                if (File.Exists(tempPath))
+                {
+                    File.Delete(tempPath);
+                }
+            }
+            catch
+            {
+                // Best-effort temp cleanup.
+            }
+
+            throw;
+        }
         return targetPath;
     }
 
-    private static string ResolveMediaExtension(string? fileName, string? mimeType, MessageKind kind)
+    public async Task<string> SaveMediaToDownloadsAsync(
+        ChatMessage message,
+        CancellationToken cancellationToken = default)
     {
-        if (!string.IsNullOrWhiteSpace(fileName))
+        var cachedPath = await DownloadMediaToCacheAsync(message, cancellationToken);
+        var downloadsDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            "Downloads");
+        var safeName = AttachmentPolicy.SanitizeFilename(
+            string.IsNullOrWhiteSpace(message.FileName) ? message.Body : message.FileName,
+            message.MimeType,
+            message.Kind);
+        return await Task.Run(() =>
         {
-            var ext = Path.GetExtension(fileName).TrimStart('.');
-            if (ext.Length is > 0 and <= 10 && ext.All(char.IsLetterOrDigit))
-            {
-                return ext.ToLowerInvariant();
-            }
-        }
-
-        return mimeType?.ToLowerInvariant() switch
-        {
-            "image/jpeg" or "image/jpg" => "jpg",
-            "image/png" => "png",
-            "image/gif" => "gif",
-            "image/webp" => "webp",
-            "video/mp4" => "mp4",
-            "video/webm" => "webm",
-            "video/quicktime" => "mov",
-            "video/x-matroska" => "mkv",
-            "audio/ogg" or "audio/opus" => "ogg",
-            "audio/mpeg" => "mp3",
-            "audio/mp4" or "audio/aac" or "audio/m4a" => "m4a",
-            "audio/wav" or "audio/x-wav" => "wav",
-            "application/pdf" => "pdf",
-            _ => kind switch
-            {
-                MessageKind.Image => "png",
-                MessageKind.Video => "mp4",
-                MessageKind.Audio => "ogg",
-                _ => "bin",
-            },
-        };
+            cancellationToken.ThrowIfCancellationRequested();
+            Directory.CreateDirectory(downloadsDir);
+            var targetPath = AttachmentPolicy.ResolveUniquePath(downloadsDir, safeName);
+            File.Copy(cachedPath, targetPath, overwrite: false);
+            return targetPath;
+        }, cancellationToken);
     }
 
     public async Task SendReactionAsync(ChatMessage target, string emoji, CancellationToken cancellationToken = default)

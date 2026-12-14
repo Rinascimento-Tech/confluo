@@ -6,6 +6,7 @@ import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -42,9 +43,14 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.ScheduleSend
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
@@ -101,6 +107,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import it.farnararo.confluo.data.AttachmentDownloadState
+import it.farnararo.confluo.data.AttachmentDownloader
+import it.farnararo.confluo.data.AttachmentPolicy
 import it.farnararo.confluo.model.BridgeNetwork
 import it.farnararo.confluo.model.ChatMessage
 import it.farnararo.confluo.model.ChatRoomSummary
@@ -1286,7 +1295,14 @@ private fun MessageBubble(
                         MessageKind.IMAGE -> {
                             val source = message.mediaSource
                             if (source != null) {
-                                MatrixImageAttachment(source = source, onLoadImage = onLoadImageThumbnail)
+                                MatrixImageAttachment(
+                                    cacheKey = message.eventId ?: message.id,
+                                    filename = message.filename ?: message.body.takeIf { it.isNotBlank() },
+                                    mimeType = message.mimeType,
+                                    source = source,
+                                    onLoadImage = onLoadImageThumbnail,
+                                    onLoadFullMedia = onLoadMedia,
+                                )
                             }
                             if (message.body.isNotBlank() && message.body != message.filename) {
                                 Spacer(modifier = Modifier.height(4.dp))
@@ -1323,6 +1339,7 @@ private fun MessageBubble(
                             MatrixAudioAttachment(
                                 eventId = message.eventId,
                                 label = message.filename ?: "Messaggio vocale",
+                                mimeType = message.mimeType,
                                 source = message.mediaSource,
                                 contentColor = bubbleContentColor,
                                 secondaryColor = bubbleSecondaryColor,
@@ -1343,17 +1360,17 @@ private fun MessageBubble(
                             )
                         }
                         MessageKind.FILE, MessageKind.VIDEO -> {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.AttachFile, contentDescription = null, tint = bubbleContentColor, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = message.filename ?: message.body,
-                                    color = bubbleContentColor,
-                                    fontSize = MESSAGE_TEXT_SIZE,
-                                    lineHeight = MESSAGE_TEXT_LINE_HEIGHT,
-                                    letterSpacing = 0.sp,
-                                )
-                            }
+                            MatrixFileAttachment(
+                                cacheKey = message.eventId ?: message.id,
+                                filename = message.filename ?: message.body,
+                                mimeType = message.mimeType,
+                                isVideo = message.kind == MessageKind.VIDEO,
+                                source = message.mediaSource,
+                                contentColor = bubbleContentColor,
+                                secondaryColor = bubbleSecondaryColor,
+                                isOwn = message.isOwn,
+                                onLoadMedia = onLoadMedia,
+                            )
                             Spacer(modifier = Modifier.height(2.dp))
                             MessageMetaRow(
                                 message = message,
@@ -1649,6 +1666,7 @@ private class AudioPlayback {
 private fun MatrixAudioAttachment(
     eventId: String?,
     label: String,
+    mimeType: String?,
     source: MediaSource?,
     contentColor: Color,
     secondaryColor: Color,
@@ -1665,6 +1683,8 @@ private fun MatrixAudioAttachment(
     var isPlaying by remember { mutableStateOf(false) }
     var isPreparing by remember { mutableStateOf(false) }
     var hasError by remember { mutableStateOf(false) }
+    var isSaving by remember { mutableStateOf(false) }
+    var savedOnce by remember { mutableStateOf(false) }
     val playback = remember { AudioPlayback() }
 
     LaunchedEffect(eventId, autoTranscribeAudio) {
@@ -1754,6 +1774,57 @@ private fun MatrixAudioAttachment(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
+            if (source != null) {
+                IconButton(
+                    onClick = {
+                        if (isSaving) return@IconButton
+                        isSaving = true
+                        scope.launch {
+                            val key = eventId ?: runCatching { source.url() }.getOrNull() ?: label
+                            val saved = AttachmentDownloader.downloadToCache(
+                                context = context,
+                                cacheKey = key,
+                                filename = label,
+                                mimeType = mimeType ?: "audio/ogg",
+                                loader = { onLoadMedia(source) },
+                            ).fold(
+                                onSuccess = { file ->
+                                    AttachmentDownloader.saveToDownloads(
+                                        context = context,
+                                        sourceFile = file,
+                                        filename = label,
+                                        mimeType = mimeType ?: "audio/ogg",
+                                    )
+                                },
+                                onFailure = { Result.failure(it) },
+                            )
+                            isSaving = false
+                            saved.onSuccess { savedName ->
+                                savedOnce = true
+                                Toast.makeText(context, "Salvato in Download: $savedName", Toast.LENGTH_SHORT).show()
+                            }.onFailure { err ->
+                                Toast.makeText(context, err.message ?: "Errore salvataggio audio", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    if (isSaving) {
+                        CircularProgressIndicator(
+                            color = contentColor,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (savedOnce) Icons.Default.Check else Icons.Default.Download,
+                            contentDescription = "Salva in Download",
+                            tint = contentColor.copy(alpha = 0.85f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
             if (eventId != null && source != null && transcription == null) {
                 Spacer(modifier = Modifier.width(6.dp))
                 if (isTranscribing) {
@@ -1806,15 +1877,220 @@ private fun MatrixAudioAttachment(
     }
 }
 
+@Composable
+private fun MatrixFileAttachment(
+    cacheKey: String,
+    filename: String,
+    mimeType: String?,
+    isVideo: Boolean,
+    source: MediaSource?,
+    contentColor: Color,
+    secondaryColor: Color,
+    isOwn: Boolean,
+    onLoadMedia: suspend (MediaSource) -> ByteArray?,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var downloadState by remember(cacheKey) { mutableStateOf<AttachmentDownloadState>(AttachmentDownloadState.Idle) }
+    var isOpening by remember(cacheKey) { mutableStateOf(false) }
+    var isSaving by remember(cacheKey) { mutableStateOf(false) }
+    var savedName by remember(cacheKey) { mutableStateOf<String?>(null) }
+
+    val displayName = remember(filename, isVideo) {
+        filename.ifBlank { if (isVideo) "Video" else "Allegato" }
+    }
+    val resolvedMime = remember(displayName, mimeType) {
+        AttachmentPolicy.resolveMimeType(displayName, mimeType)
+    }
+
+    suspend fun ensureCached(): Result<File> {
+        val current = downloadState
+        if (current is AttachmentDownloadState.Downloaded && current.file.exists()) {
+            return Result.success(current.file)
+        }
+        val mediaSource = source ?: return Result.failure(IllegalStateException("Allegato non disponibile"))
+        downloadState = AttachmentDownloadState.Downloading
+        val result = AttachmentDownloader.downloadToCache(
+            context = context,
+            cacheKey = cacheKey,
+            filename = displayName,
+            mimeType = mimeType,
+            loader = { onLoadMedia(mediaSource) },
+        )
+        downloadState = result.fold(
+            onSuccess = { AttachmentDownloadState.Downloaded(it) },
+            onFailure = { AttachmentDownloadState.Failed(it.message ?: "Download non riuscito") },
+        )
+        return result
+    }
+
+    val containerColor = if (isOwn) Color.Black.copy(alpha = 0.16f) else ConfluoDivider.copy(alpha = 0.45f)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(containerColor)
+            .clickable(enabled = source != null && !isOpening && !isSaving && downloadState !is AttachmentDownloadState.Downloading) {
+                isOpening = true
+                scope.launch {
+                    try {
+                        ensureCached().onSuccess { file ->
+                            AttachmentDownloader.openCachedFile(context, file, resolvedMime)
+                                .onFailure { err ->
+                                    Toast.makeText(
+                                        context,
+                                        err.message ?: "Nessuna app disponibile per aprire il file",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                        }
+                    } finally {
+                        isOpening = false
+                    }
+                }
+            }
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(contentColor.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                when (downloadState) {
+                    AttachmentDownloadState.Downloading -> {
+                        CircularProgressIndicator(
+                            color = contentColor,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    is AttachmentDownloadState.Downloaded -> {
+                        Icon(
+                            imageVector = Icons.Default.OpenInNew,
+                            contentDescription = "Apri allegato",
+                            tint = contentColor,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    is AttachmentDownloadState.Failed -> {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Riprova download",
+                            tint = ConfluoError,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    AttachmentDownloadState.Idle -> {
+                        Icon(
+                            imageVector = if (isVideo) Icons.Default.Videocam else Icons.Default.AttachFile,
+                            contentDescription = if (isVideo) "Video" else "Allegato",
+                            tint = contentColor,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = displayName,
+                    color = contentColor,
+                    fontSize = MESSAGE_TEXT_SIZE,
+                    lineHeight = MESSAGE_TEXT_LINE_HEIGHT,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val subtitle = when (val state = downloadState) {
+                    AttachmentDownloadState.Downloading -> "Download in corso…"
+                    is AttachmentDownloadState.Downloaded -> {
+                        val size = AttachmentPolicy.formatFileSize(state.file.length())
+                        if (savedName != null) "Salvato in Download • $size" else "Tocca per aprire • $size"
+                    }
+                    is AttachmentDownloadState.Failed -> "${state.message} • Tocca per riprovare"
+                    AttachmentDownloadState.Idle -> if (source != null) "Tocca per scaricare • $resolvedMime" else resolvedMime
+                }
+                Text(
+                    text = subtitle,
+                    color = if (downloadState is AttachmentDownloadState.Failed) ConfluoError else secondaryColor,
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (source != null) {
+                IconButton(
+                    onClick = {
+                        if (isSaving || isOpening || downloadState is AttachmentDownloadState.Downloading) return@IconButton
+                        isSaving = true
+                        scope.launch {
+                            val saved = ensureCached().fold(
+                                onSuccess = { file ->
+                                    AttachmentDownloader.saveToDownloads(
+                                        context = context,
+                                        sourceFile = file,
+                                        filename = displayName,
+                                        mimeType = resolvedMime,
+                                    )
+                                },
+                                onFailure = { Result.failure(it) },
+                            )
+                            isSaving = false
+                            saved.onSuccess { name ->
+                                savedName = name
+                                Toast.makeText(context, "Salvato in Download: $name", Toast.LENGTH_SHORT).show()
+                            }.onFailure { err ->
+                                Toast.makeText(context, err.message ?: "Errore salvataggio file", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    if (isSaving) {
+                        CircularProgressIndicator(
+                            color = contentColor,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (savedName != null) Icons.Default.Check else Icons.Default.Download,
+                            contentDescription = "Salva in Download",
+                            tint = contentColor,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** Max decoded size of inline images: enough for a chat bubble, far below camera resolution. */
 private const val INLINE_IMAGE_MAX_PX = 1080
 
 @Composable
 private fun MatrixImageAttachment(
+    cacheKey: String,
+    filename: String?,
+    mimeType: String?,
     source: MediaSource,
     onLoadImage: suspend (MediaSource) -> ByteArray?,
+    onLoadFullMedia: suspend (MediaSource) -> ByteArray?,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var isOpening by remember(cacheKey) { mutableStateOf(false) }
+    var isSaving by remember(cacheKey) { mutableStateOf(false) }
+    var savedOnce by remember(cacheKey) { mutableStateOf(false) }
     val mediaKey = remember(source) { runCatching { source.url() }.getOrNull() ?: source }
     val bytes by produceState<ByteArray?>(initialValue = null, key1 = mediaKey) {
         value = onLoadImage(source)
@@ -1829,15 +2105,100 @@ private fun MatrixImageAttachment(
         }
     }
     if (request != null) {
-        AsyncImage(
-            model = request,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 220.dp)
                 .clip(RoundedCornerShape(10.dp)),
-        )
+        ) {
+            AsyncImage(
+                model = request,
+                contentDescription = filename ?: "Immagine",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 220.dp)
+                    .clickable(enabled = !isOpening) {
+                        isOpening = true
+                        scope.launch {
+                            try {
+                                AttachmentDownloader.downloadToCache(
+                                    context = context,
+                                    cacheKey = cacheKey,
+                                    filename = filename,
+                                    mimeType = mimeType ?: "image/jpeg",
+                                    loader = { onLoadFullMedia(source) ?: bytes },
+                                ).onSuccess { file ->
+                                    AttachmentDownloader.openCachedFile(context, file, mimeType ?: "image/jpeg")
+                                        .onFailure { err ->
+                                            Toast.makeText(
+                                                context,
+                                                err.message ?: "Impossibile aprire l'immagine",
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                }.onFailure { err ->
+                                    Toast.makeText(context, err.message ?: "Errore download immagine", Toast.LENGTH_SHORT).show()
+                                }
+                            } finally {
+                                isOpening = false
+                            }
+                        }
+                    },
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(6.dp)
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .clickable(enabled = !isSaving) {
+                        isSaving = true
+                        scope.launch {
+                            val saved = AttachmentDownloader.downloadToCache(
+                                context = context,
+                                cacheKey = cacheKey,
+                                filename = filename,
+                                mimeType = mimeType ?: "image/jpeg",
+                                loader = { onLoadFullMedia(source) ?: bytes },
+                            ).fold(
+                                onSuccess = { file ->
+                                    AttachmentDownloader.saveToDownloads(
+                                        context = context,
+                                        sourceFile = file,
+                                        filename = filename,
+                                        mimeType = mimeType ?: "image/jpeg",
+                                    )
+                                },
+                                onFailure = { Result.failure(it) },
+                            )
+                            isSaving = false
+                            saved.onSuccess { name ->
+                                savedOnce = true
+                                Toast.makeText(context, "Salvato in Download: $name", Toast.LENGTH_SHORT).show()
+                            }.onFailure { err ->
+                                Toast.makeText(context, err.message ?: "Errore salvataggio immagine", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(14.dp),
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (savedOnce) Icons.Default.Check else Icons.Default.Download,
+                        contentDescription = "Salva immagine in Download",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
     } else {
         Box(
             modifier = Modifier
