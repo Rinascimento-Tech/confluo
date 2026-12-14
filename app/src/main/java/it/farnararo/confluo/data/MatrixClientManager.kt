@@ -394,7 +394,7 @@ class MatrixClientManager(
     private var hasCompletedInitialRoomRefresh = false
 
     private val rawRooms = mutableListOf<Room>()
-    private val mappedRoomSummaries = mutableMapOf<String, ChatRoomSummary>()
+    private val mappedRoomSummaries = java.util.concurrent.ConcurrentHashMap<String, ChatRoomSummary>()
     private val hiddenLeavingRoomIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val optimisticReadTracker = OptimisticReadTracker()
     private val refreshLock = Any()
@@ -1177,12 +1177,14 @@ class MatrixClientManager(
                 joinedRooms.add(roomId to room)
             }
             val joinedRoomIds = joinedRooms.mapTo(HashSet(joinedRooms.size)) { it.first }
+            if (gen != sessionGeneration.get()) return
             mappedRoomSummaries.keys.retainAll(joinedRoomIds)
             if (fullRemap || dirtyRoomIds.isNotEmpty() || mappedRoomSummaries.size < joinedRooms.size) {
                 refreshOwnBridgeGhostIds(joinedRooms.map { it.second }, domain, _currentUserId.value)
             }
             val summaries = ArrayList<ChatRoomSummary>(joinedRooms.size)
             for ((roomId, room) in joinedRooms) {
+                if (gen != sessionGeneration.get()) return
                 val cached = if (!fullRemap && roomId !in dirtyRoomIds) mappedRoomSummaries[roomId] else null
                 if (cached != null) {
                     summaries.add(cached)
@@ -1195,6 +1197,7 @@ class MatrixClientManager(
                     }
                     .getOrNull()
                 if (mapped != null) {
+                    if (gen != sessionGeneration.get()) return
                     mappedRoomSummaries[roomId] = mapped
                     summaries.add(mapped)
                 }
@@ -2563,10 +2566,17 @@ class MatrixClientManager(
     ): ByteArray? = withContext(Dispatchers.IO) {
         val c = client ?: return@withContext null
         val dim = maxPx.coerceAtLeast(64).toULong()
-        runCatching { c.getCachedMediaThumbnail(source, dim, dim, false) }.getOrNull()
-            ?: runCatching { c.getMediaThumbnail(source, dim, dim, false) }.getOrNull()
-            ?: runCatching { c.getCachedMediaContent(source) }.getOrNull()
-            ?: runCatching { c.getMediaContent(source) }.getOrNull()
+        suspend fun tryLoad(block: suspend () -> ByteArray?): ByteArray? = try {
+            block()
+        } catch (err: kotlinx.coroutines.CancellationException) {
+            throw err
+        } catch (_: Throwable) {
+            null
+        }
+        tryLoad { c.getCachedMediaThumbnail(source, dim, dim, false) }
+            ?: tryLoad { c.getMediaThumbnail(source, dim, dim, false) }
+            ?: tryLoad { c.getCachedMediaContent(source) }
+            ?: tryLoad { c.getMediaContent(source) }
     }
 
     suspend fun loadAvatarBytes(avatarUrl: String?, sizePx: Int = 128): ByteArray? {
