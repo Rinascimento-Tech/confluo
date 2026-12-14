@@ -499,6 +499,8 @@ pub struct ChatMessage {
     pub reactions: Vec<ReactionCount>,
     pub send_status: SendStatus,
     pub is_edited: bool,
+    #[serde(default)]
+    pub is_read_by_others: bool,
     pub room_id: String,
     pub network: Option<BridgeNetwork>,
 }

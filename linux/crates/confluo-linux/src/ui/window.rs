@@ -881,6 +881,7 @@ impl MainWindow {
                         entry.sort_by_key(|m| m.timestamp_ms);
                     }
                     data.refresh_own_bridge_ghosts();
+                    data.apply_read_receipts_for_room(&room_id);
                 }
                 if was_active {
                     if was_at_bottom {
@@ -951,6 +952,7 @@ impl MainWindow {
                     data.timelines.clear();
                     data.prev_batches.clear();
                     data.typing_users.clear();
+                    data.read_receipt_events_by_room.clear();
                     data.optimistic_reads.clear_all();
                     data.transcriptions.clear();
                     data.transcribing_events.clear();
@@ -2181,8 +2183,20 @@ impl MainWindow {
         if msg.is_edited {
             meta_txt.push_str(" • modificato");
         }
+        if msg.is_own {
+            match msg.send_status {
+                confluo_core::SendStatus::Sending => meta_txt.push_str(" • …"),
+                confluo_core::SendStatus::Failed => meta_txt.push_str(" • !"),
+                confluo_core::SendStatus::Sent => {
+                    meta_txt.push_str(if msg.is_read_by_others { " ✓✓" } else { " ✓" });
+                }
+            }
+        }
         let meta_lbl = gtk4::Label::new(Some(&meta_txt));
         meta_lbl.add_css_class("confluo-caption");
+        if msg.is_own && msg.is_read_by_others {
+            meta_lbl.set_tooltip_text(Some("Letto"));
+        }
         meta_row.append(&meta_lbl);
         bubble.append(&meta_row);
 

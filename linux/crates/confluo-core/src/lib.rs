@@ -4,6 +4,7 @@ pub mod matrix;
 pub mod models;
 pub mod pairing;
 pub mod policy;
+pub mod receipts;
 pub mod recovery;
 pub mod settings;
 pub mod setup;

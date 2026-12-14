@@ -4,6 +4,7 @@ using Confluo.Core.Attachments;
 using Confluo.Core.Matrix;
 using Confluo.Core.Models;
 using Confluo.Core.Notifications;
+using Confluo.Core.Receipts;
 using Confluo.Core.Security;
 using Confluo.Core.STT;
 
@@ -30,6 +31,7 @@ public sealed partial class ConfluoViewModel : ObservableObject, IDisposable
     private readonly Dictionary<string, List<ChatMessage>> _messagesByRoom = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string?> _prevBatchByRoom = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IReadOnlyList<string>> _typingByRoom = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, HashSet<ReadReceiptEntry>> _readReceiptEntriesByRoom = new(StringComparer.Ordinal);
     private readonly HashSet<string> _localMarkedUnread = new(StringComparer.Ordinal);
     private readonly OptimisticReadTracker _optimisticReadTracker = new();
     private readonly object _ownGhostLock = new();
@@ -628,6 +630,7 @@ public sealed partial class ConfluoViewModel : ObservableObject, IDisposable
             _prevBatchByRoom.Remove(leftId);
             _reachedHistoryStartRooms.Remove(leftId);
             _typingByRoom.Remove(leftId);
+            _readReceiptEntriesByRoom.Remove(leftId);
             foreach (var hiddenSet in _hiddenLeavingRoomIdsByNetwork.Values)
             {
                 hiddenSet.Remove(leftId);
@@ -732,6 +735,18 @@ public sealed partial class ConfluoViewModel : ObservableObject, IDisposable
             }
 
             _typingByRoom[incoming.Id] = update.TypingUserIds;
+            if (update.ReadReceiptEntries is { Count: > 0 })
+            {
+                if (!_readReceiptEntriesByRoom.TryGetValue(incoming.Id, out var readSet))
+                {
+                    readSet = new HashSet<ReadReceiptEntry>();
+                    _readReceiptEntriesByRoom[incoming.Id] = readSet;
+                }
+                foreach (var entry in update.ReadReceiptEntries)
+                {
+                    readSet.Add(entry);
+                }
+            }
 
             if (update.TimelineMessages.Count > 0)
             {
@@ -778,6 +793,7 @@ public sealed partial class ConfluoViewModel : ObservableObject, IDisposable
 
         _hasCompletedInitialSync = true;
         RefreshOwnBridgeGhosts();
+        ApplyAllReadReceipts();
 
         foreach (var roomId in _roomsById.Keys.ToList())
         {
@@ -1100,6 +1116,7 @@ public sealed partial class ConfluoViewModel : ObservableObject, IDisposable
 
             list.Sort((a, b) => a.TimestampMs.CompareTo(b.TimestampMs));
             RefreshOwnBridgeGhosts();
+            ApplyReadReceiptsForRoom(room.Id);
 
             RunOnUi(() =>
             {
@@ -2137,6 +2154,7 @@ public sealed partial class ConfluoViewModel : ObservableObject, IDisposable
                 _prevBatchByRoom.Remove(rid);
                 _reachedHistoryStartRooms.Remove(rid);
                 _typingByRoom.Remove(rid);
+                _readReceiptEntriesByRoom.Remove(rid);
                 _localMarkedUnread.Remove(rid);
                 _optimisticReadTracker.Clear(rid);
                 hiddenSet.Add(rid);
@@ -2490,6 +2508,36 @@ public sealed partial class ConfluoViewModel : ObservableObject, IDisposable
         }
 
         await tcs.Task.ConfigureAwait(false);
+    }
+
+    private void ApplyReadReceiptsForRoom(string roomId)
+    {
+        if (!_readReceiptEntriesByRoom.TryGetValue(roomId, out var entries) || entries.Count == 0)
+        {
+            return;
+        }
+
+        var filtered = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var entry in entries)
+        {
+            if (!_ownBridgeGhostIds.Contains(entry.ReaderUserId))
+            {
+                filtered.Add(entry.EventId);
+            }
+        }
+
+        if (filtered.Count > 0 && _messagesByRoom.TryGetValue(roomId, out var roomList))
+        {
+            ReadReceiptPolicy.ApplyReadReceipts(roomList, filtered);
+        }
+    }
+
+    private void ApplyAllReadReceipts()
+    {
+        foreach (var roomId in _readReceiptEntriesByRoom.Keys)
+        {
+            ApplyReadReceiptsForRoom(roomId);
+        }
     }
 
     public void Dispose()

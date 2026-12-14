@@ -415,6 +415,7 @@ public struct ChatMessage: Identifiable, Hashable, Codable, Sendable {
     public var reactions: [ReactionCount]
     public var sendStatus: SendStatus
     public var isEdited: Bool
+    public var isReadByOthers: Bool
     public var roomId: String
     public var network: BridgeNetwork?
 
@@ -437,6 +438,7 @@ public struct ChatMessage: Identifiable, Hashable, Codable, Sendable {
         reactions: [ReactionCount] = [],
         sendStatus: SendStatus = .sent,
         isEdited: Bool = false,
+        isReadByOthers: Bool = false,
         roomId: String = "",
         network: BridgeNetwork? = nil
     ) {
@@ -458,6 +460,7 @@ public struct ChatMessage: Identifiable, Hashable, Codable, Sendable {
         self.reactions = reactions
         self.sendStatus = sendStatus
         self.isEdited = isEdited
+        self.isReadByOthers = isReadByOthers
         self.roomId = roomId
         self.network = network
     }

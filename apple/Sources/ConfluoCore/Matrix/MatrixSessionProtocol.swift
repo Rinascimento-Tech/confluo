@@ -45,6 +45,7 @@ public struct SyncedRoomUpdate: Hashable, Sendable {
     public let memberDisplayNames: [String: String]
     public let memberAvatarUrls: [String: String]
     public let typingUserIds: [String]?
+    public let readReceiptEntries: [ReadReceiptEntry]
     public let timelineMessages: [ChatMessage]
     public let reactionEvents: [ReactionEventUpdate]
     public let editEvents: [EditEventUpdate]
@@ -66,6 +67,7 @@ public struct SyncedRoomUpdate: Hashable, Sendable {
         memberDisplayNames: [String: String] = [:],
         memberAvatarUrls: [String: String] = [:],
         typingUserIds: [String]? = nil,
+        readReceiptEntries: [ReadReceiptEntry] = [],
         timelineMessages: [ChatMessage] = [],
         reactionEvents: [ReactionEventUpdate] = [],
         editEvents: [EditEventUpdate] = [],
@@ -86,6 +88,7 @@ public struct SyncedRoomUpdate: Hashable, Sendable {
         self.memberDisplayNames = memberDisplayNames
         self.memberAvatarUrls = memberAvatarUrls
         self.typingUserIds = typingUserIds
+        self.readReceiptEntries = readReceiptEntries
         self.timelineMessages = timelineMessages
         self.reactionEvents = reactionEvents
         self.editEvents = editEvents
