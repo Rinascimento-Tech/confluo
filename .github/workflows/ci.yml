@@ -62,6 +62,35 @@ jobs:
       - name: Run ai-bot tests
         run: pytest backend/ai-bot/tests
 
+      - name: Install STT dependencies
+        run: pip install -r backend/stt/requirements.txt
+
+      - name: Run STT tests
+        run: pytest backend/stt/tests
+
+  relay:
+    name: Relay Go Vet & Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          git fetch --depth=1 origin "${{ github.ref }}"
+          git checkout FETCH_HEAD
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/relay/go.mod
+          cache-dependency-path: backend/relay/go.sum
+
+      - name: Vet and test relay
+        working-directory: backend/relay
+        run: |
+          go vet ./...
+          go test -race ./...
+
   apple:
     name: Apple Core Tests & iOS/macOS Builds
     runs-on: macos-latest
