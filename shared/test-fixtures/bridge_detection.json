@@ -1,0 +1,184 @@
+{
+  "network_detection": [
+    {
+      "name": "whatsapp_ghost",
+      "display_name": "Marco",
+      "topic": null,
+      "canonical_alias": null,
+      "member_user_ids": ["@me:example.org", "@whatsapp_393331234567:example.org"],
+      "expected_network": "WHATSAPP"
+    },
+    {
+      "name": "telegram_ghost",
+      "display_name": "Gruppo Famiglia",
+      "topic": null,
+      "canonical_alias": null,
+      "member_user_ids": ["@me:example.org", "@telegram_987654:example.org"],
+      "expected_network": "TELEGRAM"
+    },
+    {
+      "name": "signal_ghost",
+      "display_name": "Elena",
+      "topic": null,
+      "canonical_alias": null,
+      "member_user_ids": ["@me:example.org", "@signal_abcdef:example.org"],
+      "expected_network": "SIGNAL"
+    },
+    {
+      "name": "instagram_ghost",
+      "display_name": "Luca",
+      "topic": null,
+      "canonical_alias": null,
+      "member_user_ids": ["@me:example.org", "@instagram_12345:example.org"],
+      "expected_network": "INSTAGRAM"
+    },
+    {
+      "name": "messenger_meta_ghost",
+      "display_name": "Giulia",
+      "topic": null,
+      "canonical_alias": null,
+      "member_user_ids": ["@me:example.org", "@meta_554433:example.org"],
+      "expected_network": "MESSENGER"
+    },
+    {
+      "name": "discord_ghost",
+      "display_name": "#general",
+      "topic": null,
+      "canonical_alias": null,
+      "member_user_ids": ["@me:example.org", "@discord_112233:example.org"],
+      "expected_network": "DISCORD"
+    },
+    {
+      "name": "slack_ghost",
+      "display_name": "#eng",
+      "topic": null,
+      "canonical_alias": null,
+      "member_user_ids": ["@me:example.org", "@slack_u12345:example.org"],
+      "expected_network": "SLACK"
+    },
+    {
+      "name": "linkedin_ghost",
+      "display_name": "Recruiter",
+      "topic": null,
+      "canonical_alias": null,
+      "member_user_ids": ["@me:example.org", "@linkedin_7788:example.org"],
+      "expected_network": "LINKEDIN"
+    },
+    {
+      "name": "subito_ghost",
+      "display_name": "Bici usata",
+      "topic": null,
+      "canonical_alias": null,
+      "member_user_ids": ["@me:example.org", "@subito_42:example.org"],
+      "expected_network": "SUBITO"
+    },
+    {
+      "name": "vinted_ghost",
+      "display_name": "Giacca",
+      "topic": null,
+      "canonical_alias": null,
+      "member_user_ids": ["@me:example.org", "@vinted_99:example.org"],
+      "expected_network": "VINTED"
+    },
+    {
+      "name": "wallapop_ghost",
+      "display_name": "Monitor",
+      "topic": null,
+      "canonical_alias": null,
+      "member_user_ids": ["@me:example.org", "@wallapop_123:example.org"],
+      "expected_network": "WALLAPOP"
+    },
+    {
+      "name": "email_ghost",
+      "display_name": "Fattura Marzo",
+      "topic": null,
+      "canonical_alias": null,
+      "member_user_ids": ["@me:example.org", "@email_alice:example.org"],
+      "expected_network": "EMAIL"
+    },
+    {
+      "name": "claude_bot",
+      "display_name": "Claude Duet",
+      "topic": null,
+      "canonical_alias": null,
+      "member_user_ids": ["@me:example.org", "@claudebot:example.org"],
+      "expected_network": "CLAUDE"
+    },
+    {
+      "name": "plain_matrix_room",
+      "display_name": "Casa",
+      "topic": "Chiacchiere",
+      "canonical_alias": "#casa:example.org",
+      "member_user_ids": ["@me:example.org", "@alice:example.org"],
+      "expected_network": "MATRIX"
+    }
+  ],
+  "bot_rooms": [
+    {
+      "name": "whatsapp_bot_dm",
+      "display_name": "WhatsApp bridge bot",
+      "member_user_ids": ["@me:example.org", "@whatsappbot:example.org"],
+      "last_message": null,
+      "is_direct": true,
+      "joined_members_count": 2,
+      "expected_is_bot_room": true
+    },
+    {
+      "name": "email_bot_dm",
+      "display_name": "Email bridge bot",
+      "member_user_ids": ["@me:example.org", "@emailbot:example.org"],
+      "last_message": null,
+      "is_direct": true,
+      "joined_members_count": 2,
+      "expected_is_bot_room": true
+    },
+    {
+      "name": "group_with_ghost_is_not_bot_room",
+      "display_name": "Amici",
+      "member_user_ids": ["@me:example.org", "@whatsapp_111:example.org", "@whatsapp_222:example.org"],
+      "last_message": "Ciao a tutti",
+      "is_direct": false,
+      "joined_members_count": 3,
+      "expected_is_bot_room": false
+    },
+    {
+      "name": "normal_dm_is_not_bot_room",
+      "display_name": "Alice",
+      "member_user_ids": ["@me:example.org", "@whatsapp_111:example.org"],
+      "last_message": "Ci vediamo stasera",
+      "is_direct": true,
+      "joined_members_count": 2,
+      "expected_is_bot_room": false
+    }
+  ],
+  "whatsapp_status": [
+    {
+      "name": "status_broadcast_by_name",
+      "display_name": "WhatsApp Status Broadcast",
+      "topic": null,
+      "canonical_alias": null,
+      "expected_is_whatsapp_status": true
+    },
+    {
+      "name": "status_broadcast_by_topic",
+      "display_name": "Stato",
+      "topic": "WhatsApp status updates from your contacts",
+      "canonical_alias": null,
+      "expected_is_whatsapp_status": true
+    },
+    {
+      "name": "status_broadcast_by_alias",
+      "display_name": "Updates",
+      "topic": null,
+      "canonical_alias": "#status_broadcast:example.org",
+      "expected_is_whatsapp_status": true
+    },
+    {
+      "name": "normal_chat_not_status",
+      "display_name": "Marco",
+      "topic": "Progetto",
+      "canonical_alias": null,
+      "expected_is_whatsapp_status": false
+    }
+  ]
+}
