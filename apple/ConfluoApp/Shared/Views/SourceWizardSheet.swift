@@ -22,6 +22,12 @@ public struct SourceWizardSheet: View {
     @State private var syncSent: Bool = false
     @State private var copiedCode: Bool = false
     @State private var webLoginURL: URL?
+    @State private var emailAddress: String = ""
+    @State private var emailPassword: String = ""
+    @State private var emailImapHost: String = ""
+    @State private var emailSmtpHost: String = ""
+    @State private var emailSmtpPort: Int = 0
+    @State private var showEmailAdvanced: Bool = false
 
     private var preferQR: Bool {
         #if os(macOS)
@@ -279,6 +285,48 @@ public struct SourceWizardSheet: View {
                 }
                 secondaryButton("Altri metodi di accesso") {
                     Task { await store.sendSourceWizardCommand("login") }
+                }
+            } else if state.network == .email {
+                VStack(alignment: .leading, spacing: 10) {
+                    TextField("Indirizzo email (es. nome@dominio.it)", text: $emailAddress)
+                        .textFieldStyle(.roundedBorder)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.emailAddress)
+                        #endif
+                        .autocorrectionDisabled()
+                    SecureField("Password o App Password", text: $emailPassword)
+                        .textFieldStyle(.roundedBorder)
+
+                    DisclosureGroup("Impostazioni server IMAP/SMTP (opzionali)", isExpanded: $showEmailAdvanced) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            TextField("Host IMAP (es. imap.gmail.com)", text: $emailImapHost)
+                                .textFieldStyle(.roundedBorder)
+                                .autocorrectionDisabled()
+                            TextField("Host SMTP (es. smtp.gmail.com)", text: $emailSmtpHost)
+                                .textFieldStyle(.roundedBorder)
+                                .autocorrectionDisabled()
+                            Picker("Porta SMTP", selection: $emailSmtpPort) {
+                                Text("Automatica").tag(0)
+                                Text("465 (SSL)").tag(465)
+                                Text("587 (STARTTLS)").tag(587)
+                            }
+                        }
+                        .padding(.top, 6)
+                    }
+                    .font(.caption)
+
+                    primaryButton("Collega Email", systemImage: "envelope.fill") {
+                        let cmd = EmailLoginHelper.buildLoginCommand(
+                            email: emailAddress,
+                            password: emailPassword,
+                            imapHost: emailImapHost,
+                            smtpHost: emailSmtpHost,
+                            smtpPort: emailSmtpPort == 0 ? nil : emailSmtpPort
+                        )
+                        Task { await store.sendSourceWizardCommand(cmd) }
+                    }
+                    .disabled(!EmailLoginHelper.isInputValid(email: emailAddress, password: emailPassword))
                 }
             } else {
                 primaryButton("Collega \(state.network.displayName)", systemImage: "link") {

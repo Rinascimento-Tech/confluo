@@ -1465,6 +1465,80 @@ impl BridgesView {
                     let v2 = self.clone_handle();
                     alt_btn.connect_clicked(move |_| v2.send_wizard_command("login"));
                     body_box.append(&alt_btn);
+                } else if network == BridgeNetwork::Email {
+                    let email_entry = gtk4::Entry::builder()
+                        .placeholder_text("Indirizzo email (es. nome@dominio.it)")
+                        .build();
+                    let pass_entry = gtk4::PasswordEntry::builder()
+                        .placeholder_text("Password o App Password")
+                        .show_peek_icon(true)
+                        .build();
+                    body_box.append(&email_entry);
+                    body_box.append(&pass_entry);
+
+                    let adv_expander = gtk4::Expander::new(Some("Impostazioni server IMAP/SMTP (opzionali)"));
+                    let adv_box = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
+                    adv_box.set_margin_top(6);
+                    let imap_entry = gtk4::Entry::builder()
+                        .placeholder_text("Host IMAP (es. imap.gmail.com)")
+                        .build();
+                    let smtp_entry = gtk4::Entry::builder()
+                        .placeholder_text("Host SMTP (es. smtp.gmail.com)")
+                        .build();
+                    let port_dropdown = gtk4::DropDown::from_strings(&["Porta SMTP automatica", "465 (SSL)", "587 (STARTTLS)"]);
+                    adv_box.append(&imap_entry);
+                    adv_box.append(&smtp_entry);
+                    adv_box.append(&port_dropdown);
+                    adv_expander.set_child(Some(&adv_box));
+                    body_box.append(&adv_expander);
+
+                    let submit_btn = gtk4::Button::with_label("Collega Email");
+                    submit_btn.add_css_class("suggested-action");
+                    submit_btn.set_sensitive(false);
+
+                    let update_valid = {
+                        let email_e = email_entry.clone();
+                        let pass_e = pass_entry.clone();
+                        let btn = submit_btn.clone();
+                        move || {
+                            let valid = confluo_core::email_login::is_email_login_input_valid(
+                                email_e.text().as_str(),
+                                pass_e.text().as_str(),
+                            );
+                            btn.set_sensitive(valid);
+                        }
+                    };
+                    {
+                        let u = update_valid.clone();
+                        email_entry.connect_changed(move |_| u());
+                    }
+                    {
+                        let u = update_valid;
+                        pass_entry.connect_changed(move |_| u());
+                    }
+
+                    let v_email = self.clone_handle();
+                    let email_e = email_entry.clone();
+                    let pass_e = pass_entry.clone();
+                    let imap_e = imap_entry.clone();
+                    let smtp_e = smtp_entry.clone();
+                    let port_dd = port_dropdown.clone();
+                    submit_btn.connect_clicked(move |_| {
+                        let smtp_port = match port_dd.selected() {
+                            1 => Some(465),
+                            2 => Some(587),
+                            _ => None,
+                        };
+                        let cmd = confluo_core::email_login::build_email_login_command(
+                            email_e.text().as_str(),
+                            pass_e.text().as_str(),
+                            Some(imap_e.text().as_str()),
+                            Some(smtp_e.text().as_str()),
+                            smtp_port,
+                        );
+                        v_email.send_wizard_command(&cmd);
+                    });
+                    body_box.append(&submit_btn);
                 } else {
                     let start_btn = gtk4::Button::with_label(&format!(
                         "Collega {}",

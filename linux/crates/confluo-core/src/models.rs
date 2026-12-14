@@ -64,6 +64,7 @@ pub enum BridgeNetwork {
     Ebay,
     Airbnb,
     Wallapop,
+    Email,
     Claude,
     ChatGpt,
     Grok,
@@ -97,6 +98,7 @@ impl BridgeNetwork {
         BridgeNetwork::Ebay,
         BridgeNetwork::Airbnb,
         BridgeNetwork::Wallapop,
+        BridgeNetwork::Email,
         BridgeNetwork::Claude,
         BridgeNetwork::ChatGpt,
         BridgeNetwork::Grok,
@@ -130,6 +132,7 @@ impl BridgeNetwork {
             Self::Ebay => "eBay",
             Self::Airbnb => "Airbnb",
             Self::Wallapop => "Wallapop",
+            Self::Email => "Email",
             Self::Claude => "Claude Duet",
             Self::ChatGpt => "ChatGPT",
             Self::Grok => "Grok Bot",
@@ -164,6 +167,7 @@ impl BridgeNetwork {
             Self::Ebay => "EB",
             Self::Airbnb => "AB",
             Self::Wallapop => "WP",
+            Self::Email => "@",
             Self::Claude => "CL",
             Self::ChatGpt => "GP",
             Self::Grok => "GK",
@@ -198,6 +202,7 @@ impl BridgeNetwork {
             Self::Ebay => "#E53238",
             Self::Airbnb => "#FF5A5F",
             Self::Wallapop => "#13C1AC",
+            Self::Email => "#1A73E8",
             Self::Claude => "#D97757",
             Self::ChatGpt => "#10A37F",
             Self::Grok => "#374151",
@@ -220,7 +225,8 @@ impl BridgeNetwork {
             | Self::Line
             | Self::Viber
             | Self::WeChat
-            | Self::GroupMe => BridgeCategory::Messaging,
+            | Self::GroupMe
+            | Self::Email => BridgeCategory::Messaging,
             Self::Instagram | Self::LinkedIn | Self::X | Self::Reddit | Self::Tumblr | Self::Snapchat => {
                 BridgeCategory::Social
             }
@@ -258,6 +264,7 @@ impl BridgeNetwork {
             Self::Ebay => &["ebaybot"],
             Self::Airbnb => &["airbnbbot"],
             Self::Wallapop => &["wallapopbot"],
+            Self::Email => &["emailbot"],
             Self::Claude => &["claudebot", "claude", "anthropicbot"],
             Self::ChatGpt => &["chatgptbot", "openaibot", "gptbot"],
             Self::Grok => &["grokbot", "grok"],
@@ -292,6 +299,7 @@ impl BridgeNetwork {
             Self::Ebay => &["@ebay_", "ebaybot", "ebay"],
             Self::Airbnb => &["@airbnb_", "airbnbbot", "airbnb"],
             Self::Wallapop => &["@wallapop_", "wallapopbot", "wallapop"],
+            Self::Email => &["@email_", "emailbot"],
             Self::Claude => &["@claude_", "@claudebot", "claudebot", "claude duet", "anthropic"],
             Self::ChatGpt => &["@chatgpt", "@openai", "chatgptbot", "chatgpt"],
             Self::Grok => &["@grok", "grokbot"],
@@ -607,9 +615,10 @@ mod tests {
     }
 
     #[test]
-    fn all_29_networks_present() {
-        assert_eq!(BridgeNetwork::ALL.len(), 29);
+    fn all_30_networks_present() {
+        assert_eq!(BridgeNetwork::ALL.len(), 30);
         assert_eq!(BridgeNetwork::WhatsApp.badge_hex(), "#25D366");
+        assert_eq!(BridgeNetwork::Email.short_label(), "@");
         assert_eq!(BridgeNetwork::Subito.marketplace_login_url(), Some("https://areariservata.subito.it/login"));
         assert_eq!(BridgeNetwork::Matrix.marketplace_login_url(), None);
     }

@@ -138,6 +138,7 @@ public static class SourceWizardParser
         BridgeNetwork.Ebay => "!ebay",
         BridgeNetwork.Airbnb => "!airbnb",
         BridgeNetwork.Wallapop => "!wallapop",
+        BridgeNetwork.Email => "!email",
         _ => null,
     };
 
@@ -149,7 +150,7 @@ public static class SourceWizardParser
     public static string? GetDesktopImmediateStartCommand(BridgeNetwork network) => network switch
     {
         BridgeNetwork.WhatsApp or BridgeNetwork.Telegram or BridgeNetwork.Signal or BridgeNetwork.GoogleMessages => "login qr",
-        BridgeNetwork.Instagram => null,
+        BridgeNetwork.Instagram or BridgeNetwork.Email => null,
         BridgeNetwork.LinkedIn => "login cookies",
         _ => "login",
     };
@@ -492,6 +493,16 @@ public static class SourceWizardParser
         if (message.Kind == MessageKind.Image && !string.IsNullOrEmpty(message.MediaMxcUri))
         {
             return new SourceWizardReplyAction(SourceWizardReplyKind.ShowQr, MxcUrl: message.MediaMxcUri);
+        }
+
+        if (network == BridgeNetwork.Email && EmailLoginHelper.ErrorMessage(body) is { } emailErr)
+        {
+            return new SourceWizardReplyAction(
+                SourceWizardReplyKind.Prompt,
+                Prompt: new SourceWizardPrompt(
+                    SourceWizardPromptKind.GenericInput,
+                    Instruction: emailErr,
+                    FieldLabel: "Riprova"));
         }
 
         return new SourceWizardReplyAction(SourceWizardReplyKind.Prompt, Prompt: ParsePrompt(network, body));

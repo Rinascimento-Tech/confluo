@@ -142,6 +142,7 @@ public enum SourceWizardParser {
         case .ebay: return "!ebay"
         case .airbnb: return "!airbnb"
         case .wallapop: return "!wallapop"
+        case .email: return "!email"
         default: return nil
         }
     }
@@ -151,7 +152,7 @@ public enum SourceWizardParser {
             return preferQR ? "login qr" : nil
         }
         switch network {
-        case .instagram:
+        case .instagram, .email:
             return nil
         case .linkedin:
             return "login cookies"
@@ -413,6 +414,10 @@ public enum SourceWizardParser {
 
         if message.kind == .image, let mxc = message.mediaMxcUrl, !mxc.isEmpty {
             return .showQR(mxcUrl: mxc)
+        }
+
+        if network == .email, let err = EmailLoginHelper.errorMessage(from: body) {
+            return .prompt(.genericInput(instruction: err, fieldLabel: "Riprova"))
         }
 
         return .prompt(parsePrompt(network: network, rawMessage: body))

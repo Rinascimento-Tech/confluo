@@ -57,6 +57,7 @@ public enum BridgeNetwork: String, CaseIterable, Codable, Hashable, Sendable, Id
     case ebay = "EBAY"
     case airbnb = "AIRBNB"
     case wallapop = "WALLAPOP"
+    case email = "EMAIL"
     case claude = "CLAUDE"
     case chatgpt = "CHATGPT"
     case grok = "GROK"
@@ -95,6 +96,7 @@ public enum BridgeNetwork: String, CaseIterable, Codable, Hashable, Sendable, Id
         case .ebay: return "eBay"
         case .airbnb: return "Airbnb"
         case .wallapop: return "Wallapop"
+        case .email: return "Email"
         case .claude: return "Claude Duet"
         case .chatgpt: return "ChatGPT"
         case .grok: return "Grok Bot"
@@ -129,6 +131,7 @@ public enum BridgeNetwork: String, CaseIterable, Codable, Hashable, Sendable, Id
         case .ebay: return "EB"
         case .airbnb: return "AB"
         case .wallapop: return "WP"
+        case .email: return "@"
         case .claude: return "CL"
         case .chatgpt: return "GP"
         case .grok: return "GK"
@@ -164,6 +167,7 @@ public enum BridgeNetwork: String, CaseIterable, Codable, Hashable, Sendable, Id
         case .ebay: return 0xE53238
         case .airbnb: return 0xFF5A5F
         case .wallapop: return 0x13C1AC
+        case .email: return 0x1A73E8
         case .claude: return 0xD97757
         case .chatgpt: return 0x10A37F
         case .grok: return 0x374151
@@ -175,7 +179,7 @@ public enum BridgeNetwork: String, CaseIterable, Codable, Hashable, Sendable, Id
     public var category: BridgeCategory {
         switch self {
         case .whatsapp, .messenger, .telegram, .signal, .googleMessages, .googleChat, .googleVoice,
-             .discord, .slack, .line, .viber, .wechat, .groupme:
+             .discord, .slack, .line, .viber, .wechat, .groupme, .email:
             return .messaging
         case .instagram, .linkedin, .x, .reddit, .tumblr, .snapchat:
             return .social
@@ -214,6 +218,7 @@ public enum BridgeNetwork: String, CaseIterable, Codable, Hashable, Sendable, Id
         case .ebay: return ["ebaybot"]
         case .airbnb: return ["airbnbbot"]
         case .wallapop: return ["wallapopbot"]
+        case .email: return ["emailbot"]
         case .claude: return ["claudebot", "claude", "anthropicbot"]
         case .chatgpt: return ["chatgptbot", "openaibot", "gptbot"]
         case .grok: return ["grokbot", "grok"]
@@ -248,6 +253,7 @@ public enum BridgeNetwork: String, CaseIterable, Codable, Hashable, Sendable, Id
         case .ebay: return ["@ebay_", "ebaybot", "ebay"]
         case .airbnb: return ["@airbnb_", "airbnbbot", "airbnb"]
         case .wallapop: return ["@wallapop_", "wallapopbot", "wallapop"]
+        case .email: return ["@email_", "emailbot"]
         case .claude: return ["@claude_", "@claudebot", "claudebot", "claude duet", "anthropic"]
         case .chatgpt: return ["@chatgpt", "@openai", "chatgptbot", "chatgpt"]
         case .grok: return ["@grok", "grokbot"]

@@ -112,6 +112,7 @@ pub fn bridge_command_prefix(network: BridgeNetwork) -> Option<&'static str> {
         BridgeNetwork::Ebay => Some("!ebay"),
         BridgeNetwork::Airbnb => Some("!airbnb"),
         BridgeNetwork::Wallapop => Some("!wallapop"),
+        BridgeNetwork::Email => Some("!email"),
         _ => None,
     }
 }
@@ -126,7 +127,7 @@ pub fn desktop_immediate_start_command(network: BridgeNetwork) -> Option<&'stati
         | BridgeNetwork::Telegram
         | BridgeNetwork::Signal
         | BridgeNetwork::GoogleMessages => Some("login qr"),
-        BridgeNetwork::Instagram => None,
+        BridgeNetwork::Instagram | BridgeNetwork::Email => None,
         BridgeNetwork::LinkedIn => Some("login cookies"),
         _ => Some("login"),
     }
@@ -531,6 +532,15 @@ pub fn classify_bot_message(
                     mxc_url: mxc.clone(),
                 };
             }
+        }
+    }
+
+    if network == BridgeNetwork::Email {
+        if let Some(err) = crate::email_login::email_login_error_message(Some(body_trimmed)) {
+            return WizardReplyAction::Prompt(WizardPrompt::GenericInput {
+                instruction: err.to_string(),
+                field_label: "Riprova".to_string(),
+            });
         }
     }
 
