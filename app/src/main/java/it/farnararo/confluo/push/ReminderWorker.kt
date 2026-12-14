@@ -21,12 +21,14 @@ class ReminderWorker(
         val reminders = app.sessionStore.loadReminders()
         val item = reminders.firstOrNull { it.id == reminderId } ?: return Result.success()
 
+        val appLockEnabled = app.sessionStore.isAppLockEnabled()
         NotificationHelper.showReminderNotification(
             context = app,
             reminderId = item.id,
             roomId = item.roomId,
             roomName = item.roomName,
             previewText = item.previewText,
+            appLockEnabled = appLockEnabled,
         )
 
         val remaining = app.sessionStore.loadReminders().filterNot { it.id == reminderId }
