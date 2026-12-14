@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Confluo.Core.Models;
+using Confluo.Core.Notifications;
 using Microsoft.Windows.AppNotifications;
 using Microsoft.Windows.AppNotifications.Builder;
 
@@ -58,6 +59,29 @@ public sealed class WindowsNotificationService : IDisposable
         catch
         {
             // Never crash the app if a desktop toast fails to display.
+        }
+    }
+
+    public void ShowBatchSummaryNotification(int messageCount)
+    {
+        if (!_registered)
+        {
+            return;
+        }
+
+        try
+        {
+            var notification = new AppNotificationBuilder()
+                .AddText(NotificationPolicy.BatchSummaryTitle)
+                .AddText(NotificationPolicy.BatchSummaryBody(messageCount))
+                .BuildNotification();
+            notification.Tag = NotificationPolicy.BatchNotificationGroup;
+            notification.Group = NotificationPolicy.BatchNotificationGroup;
+
+            AppNotificationManager.Default.Show(notification);
+        }
+        catch
+        {
         }
     }
 

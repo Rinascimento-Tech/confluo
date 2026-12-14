@@ -37,21 +37,23 @@ type AdminTotals struct {
 }
 
 type AdminAccountView struct {
-	Slug           string `json:"slug"`
-	Domain         string `json:"domain"`
-	Status         string `json:"status"`
-	Suspended      bool   `json:"suspended"`
-	HasToken       bool   `json:"has_token"`
-	Connected      bool   `json:"connected"`
-	ConnectedSince string `json:"connected_since,omitempty"`
-	LastSeenAt     string `json:"last_seen_at,omitempty"`
-	CreatedAt      string `json:"created_at"`
-	TrialExpiresAt string `json:"trial_expires_at"`
-	PaidUntil      string `json:"paid_until,omitempty"`
-	DaysRemaining  int    `json:"days_remaining"`
-	RequestsTotal  int64  `json:"requests_total"`
-	BytesIn        int64  `json:"bytes_in"`
-	BytesOut       int64  `json:"bytes_out"`
+	Slug             string `json:"slug"`
+	Domain           string `json:"domain"`
+	Status           string `json:"status"`
+	Suspended        bool   `json:"suspended"`
+	AdminSuspended   bool   `json:"admin_suspended"`
+	BillingSuspended bool   `json:"billing_suspended"`
+	HasToken         bool   `json:"has_token"`
+	Connected        bool   `json:"connected"`
+	ConnectedSince   string `json:"connected_since,omitempty"`
+	LastSeenAt       string `json:"last_seen_at,omitempty"`
+	CreatedAt        string `json:"created_at"`
+	TrialExpiresAt   string `json:"trial_expires_at"`
+	PaidUntil        string `json:"paid_until,omitempty"`
+	DaysRemaining    int    `json:"days_remaining"`
+	RequestsTotal    int64  `json:"requests_total"`
+	BytesIn          int64  `json:"bytes_in"`
+	BytesOut         int64  `json:"bytes_out"`
 }
 
 type AdminSummary struct {
@@ -108,18 +110,20 @@ func (s *Server) BuildAdminSummary() AdminSummary {
 		totals.BytesOut += st.BytesOut
 
 		v := AdminAccountView{
-			Slug:           acc.Slug,
-			Domain:         fmt.Sprintf("%s.%s", acc.Slug, s.cfg.BaseDomain),
-			Status:         status,
-			Suspended:      acc.Suspended,
-			HasToken:       acc.TokenHash != "",
-			Connected:      connected,
-			CreatedAt:      acc.CreatedAt.UTC().Format(time.RFC3339),
-			TrialExpiresAt: acc.TrialExpiresAt.UTC().Format(time.RFC3339),
-			DaysRemaining:  acc.DaysRemaining(now),
-			RequestsTotal:  st.RequestsTotal,
-			BytesIn:        st.BytesIn,
-			BytesOut:       st.BytesOut,
+			Slug:             acc.Slug,
+			Domain:           fmt.Sprintf("%s.%s", acc.Slug, s.cfg.BaseDomain),
+			Status:           status,
+			Suspended:        acc.IsSuspended(),
+			AdminSuspended:   acc.AdminSuspended,
+			BillingSuspended: acc.BillingSuspended,
+			HasToken:         acc.TokenHash != "",
+			Connected:        connected,
+			CreatedAt:        acc.CreatedAt.UTC().Format(time.RFC3339),
+			TrialExpiresAt:   acc.TrialExpiresAt.UTC().Format(time.RFC3339),
+			DaysRemaining:    acc.DaysRemaining(now),
+			RequestsTotal:    st.RequestsTotal,
+			BytesIn:          st.BytesIn,
+			BytesOut:         st.BytesOut,
 		}
 		if connected && !st.ConnectedSince.IsZero() {
 			v.ConnectedSince = st.ConnectedSince.UTC().Format(time.RFC3339)
@@ -315,19 +319,19 @@ func (s *Server) AdminHandler(token string) http.Handler {
 				a, disc, e := s.PauseAccount(slug)
 				disconnected, err = disc, e
 				if err == nil {
-					slugOut, statusOut, suspendedOut, hasTokenOut = a.Slug, a.EffectiveStatus(now), a.Suspended, a.TokenHash != ""
+					slugOut, statusOut, suspendedOut, hasTokenOut = a.Slug, a.EffectiveStatus(now), a.IsSuspended(), a.TokenHash != ""
 				}
 			case "resume":
 				a, e := s.ResumeAccount(slug)
 				err = e
 				if err == nil {
-					slugOut, statusOut, suspendedOut, hasTokenOut = a.Slug, a.EffectiveStatus(now), a.Suspended, a.TokenHash != ""
+					slugOut, statusOut, suspendedOut, hasTokenOut = a.Slug, a.EffectiveStatus(now), a.IsSuspended(), a.TokenHash != ""
 				}
 			case "deauth":
 				a, disc, e := s.DeauthAccount(slug)
 				disconnected, err = disc, e
 				if err == nil {
-					slugOut, statusOut, suspendedOut, hasTokenOut = a.Slug, a.EffectiveStatus(now), a.Suspended, a.TokenHash != ""
+					slugOut, statusOut, suspendedOut, hasTokenOut = a.Slug, a.EffectiveStatus(now), a.IsSuspended(), a.TokenHash != ""
 				}
 			case "delete":
 				a, disc, e := s.DeleteAccount(slug)
@@ -684,7 +688,7 @@ async function accountAction(slug, domain, action, btn) {
     if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
     const labels = {
       pause: 'Paused ' + domain + (data.disconnected ? ' (tunnel disconnected)' : ''),
-      resume: 'Resumed ' + domain,
+      resume: 'Resumed ' + domain + (data.suspended ? ' (billing hold still active)' : ''),
       deauth: 'Deauthenticated ' + domain + (data.disconnected ? ' (tunnel disconnected)' : ''),
       delete: 'Deleted ' + domain + (data.disconnected ? ' (tunnel disconnected)' : '')
     };
@@ -739,6 +743,9 @@ async function load() {
       if (!acc.has_token) {
         tunnelWrap.appendChild(badge('revoked', 'b-revoked'));
       }
+      if (acc.billing_suspended) {
+        tunnelWrap.appendChild(badge('billing hold', 'b-suspended'));
+      }
       tr.appendChild(td(tunnelWrap));
       tr.appendChild(td(acc.domain, 'mono'));
       tr.appendChild(td(badge(acc.status, 'b-' + acc.status)));
@@ -750,7 +757,7 @@ async function load() {
 
       const actWrap = document.createElement('div');
       actWrap.className = 'row-actions';
-      if (acc.suspended) {
+      if (acc.admin_suspended) {
         actWrap.appendChild(actionBtn('Resume', 'btn-ok', (b) => accountAction(acc.slug, acc.domain, 'resume', b)));
       } else {
         actWrap.appendChild(actionBtn('Pause', 'btn-warn', (b) => accountAction(acc.slug, acc.domain, 'pause', b)));

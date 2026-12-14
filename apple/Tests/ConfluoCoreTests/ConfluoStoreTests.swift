@@ -2,7 +2,7 @@ import XCTest
 @testable import ConfluoCore
 
 /// Lightweight mock Matrix session for deterministic `ConfluoStore` tests.
-private actor MockMatrixSession: MatrixSessionProtocol {
+actor MockMatrixSession: MatrixSessionProtocol {
     var storedCredentials: SessionCredentials?
     var sentMessages: [(roomId: String, body: String)] = []
     var taggedRooms: [(roomId: String, tag: String, added: Bool)] = []
@@ -331,5 +331,66 @@ final class ConfluoStoreTests: XCTestCase {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         XCTFail("Condition not met within \(timeoutSeconds)s")
+    }
+
+    private func makeStoreWithWhatsAppBotMessage(_ botMessage: String) -> ConfluoStore {
+        let store = ConfluoStore(client: MockMatrixSession(), credentialStore: InMemoryCredentialStore())
+        store.rooms = [
+            ChatRoomSummary(
+                id: "!wa-bot:ex",
+                displayName: "WhatsApp bridge bot",
+                lastMessage: botMessage,
+                lastTimestampMs: 3_000,
+                unreadCount: 0,
+                isEncrypted: true,
+                isDirect: true,
+                isPinned: false,
+                isLowPriority: false,
+                network: .whatsapp,
+                isBridgeBotRoom: true
+            ),
+            ChatRoomSummary(
+                id: "!wa-chat:ex",
+                displayName: "Marco",
+                lastMessage: "Ciao",
+                lastTimestampMs: 1_000,
+                unreadCount: 0,
+                isEncrypted: true,
+                isDirect: true,
+                isPinned: false,
+                isLowPriority: false,
+                network: .whatsapp,
+                isBridgeBotRoom: false
+            ),
+        ]
+        store.applySyncBatch(SyncBatch(nextBatch: "s1"))
+        return store
+    }
+
+    func testBotLogoutConfirmationClearsNetworkChats() {
+        let store = makeStoreWithWhatsAppBotMessage("Successfully logged out")
+        XCTAssertFalse(store.rooms.contains { $0.id == "!wa-chat:ex" })
+    }
+
+    func testAmbiguousBotMessagesKeepNetworkChats() {
+        let notLoggedIn = makeStoreWithWhatsAppBotMessage("⚠️ Your message was not bridged: You're not logged in")
+        XCTAssertTrue(notLoggedIn.rooms.contains { $0.id == "!wa-chat:ex" })
+
+        let unquotedLogins = makeStoreWithWhatsAppBotMessage("Your logins:\n- alice (Alice) - CONNECTED")
+        XCTAssertTrue(unquotedLogins.rooms.contains { $0.id == "!wa-chat:ex" })
+    }
+
+    func testNotLoggedInBotMessageMarksBridgeDisconnected() {
+        let store = makeStoreWithWhatsAppBotMessage("⚠️ Your message was not bridged: You're not logged in")
+        XCTAssertEqual(store.bridgeStatuses.first(where: { $0.network == .whatsapp })?.isConnected, false)
+    }
+
+    func testBotLogoutDetectorsSeparateExplicitConfirmationsFromAmbiguousMessages() {
+        let store = ConfluoStore(client: MockMatrixSession(), credentialStore: InMemoryCredentialStore())
+        XCTAssertTrue(store.isBotLogoutConfirmation("Successfully logged out"))
+        XCTAssertFalse(store.isBotLogoutConfirmation("You're not logged in"))
+        XCTAssertTrue(store.isBotLogoutMessage("You're not logged in"))
+        XCTAssertTrue(store.isBotLogoutMessage("Usage: `!wa logout <login ID>`\n\nYour logins:"))
+        XCTAssertFalse(store.isBotLogoutMessage("Your logins:\n- alice (Alice) - CONNECTED"))
     }
 }

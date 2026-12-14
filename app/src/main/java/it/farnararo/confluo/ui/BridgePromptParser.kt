@@ -114,6 +114,10 @@ object BridgePromptParser {
         val text = rawBotMessage.trim()
         val lower = text.lowercase()
 
+        if (lower.contains("your logins:") || lower.contains("logout <login id>")) {
+            return SourceWizardPrompt.GenericInput(instruction = text, fieldLabel = "Risposta")
+        }
+
         if (lower.contains("continue in browser")) {
             return SourceWizardPrompt.BrowserFallbackChoice
         }

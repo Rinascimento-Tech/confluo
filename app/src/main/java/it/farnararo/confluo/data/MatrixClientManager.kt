@@ -26,7 +26,7 @@ import it.farnararo.confluo.model.isInvalidSingleWordHandleGroup
 import it.farnararo.confluo.model.unmergeGroupInPayload
 import it.farnararo.confluo.model.updateGroupInPayload
 import it.farnararo.confluo.push.NotificationHelper
-import it.farnararo.confluo.ui.parseBridgeLogins
+import it.farnararo.confluo.ui.hasNoListedLogins
 import it.farnararo.confluo.widget.InboxWidgetUpdater
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -463,7 +463,7 @@ class MatrixClientManager(
                 releaseSession()
                 // Un nuovo login crea una nuova sessione/device: rimuovi eventuali residui
                 // dello store SQLite precedente che farebbero fallire builtClient.login().
-                clearLocalMatrixStores()
+                discardPreviousSession()
                 val builtClient = buildClient(server)
                 try {
                     builtClient.login(
@@ -542,7 +542,7 @@ class MatrixClientManager(
                 val refreshToken = json.optString("refresh_token").takeIf { it.isNotBlank() }
 
                 releaseSession()
-                clearLocalMatrixStores()
+                discardPreviousSession()
                 val builtClient = buildClient(server, discover = false)
                 try {
                     val session = Session(
@@ -736,6 +736,11 @@ class MatrixClientManager(
             _recoveryState.value = "UNKNOWN"
             _verificationState.value = "UNKNOWN"
         }
+    }
+
+    private suspend fun discardPreviousSession() {
+        sessionStore.clearCredentials()
+        clearLocalMatrixStores()
     }
 
     private fun clearLocalMatrixStores() {
@@ -2501,10 +2506,11 @@ class MatrixClientManager(
         onMessagesUpdated: (List<ChatMessage>) -> Unit,
     ): TimelineSession? = withContext(Dispatchers.IO) {
         val room = getRoom(roomId) ?: return@withContext null
+        val sessionRoom = runCatching { roomListService?.room(roomId) }.getOrNull()
+            ?: return@withContext null
         val resolvedNetwork = network ?: _rooms.value.firstOrNull { it.id == roomId }?.network
-        val timeline = room.timeline()
         val items = mutableListOf<TimelineItem>()
-        val handle = timeline.addListener(object : TimelineListener {
+        val session = openTimelineSession(sessionRoom, object : TimelineListener {
             override fun onUpdate(diff: List<TimelineDiff>) {
                 synchronized(items) {
                     applyTimelineDiff(items, diff)
@@ -2538,7 +2544,7 @@ class MatrixClientManager(
                 scheduleRoomRefresh()
             }
         }
-        TimelineSession(room = room, timeline = timeline, handle = handle)
+        session
     }
 
     private fun applyTimelineDiff(items: MutableList<TimelineItem>, diffs: List<TimelineDiff>) {
@@ -2768,35 +2774,33 @@ class MatrixClientManager(
             }.getOrDefault(false)
         }
 
-    suspend fun editMessage(roomId: String, eventId: String, newText: String) {
+    suspend fun editMessage(roomId: String, eventId: String, newText: String): Result<Unit> =
         withContext(Dispatchers.IO) {
-            val room = getRoom(roomId) ?: return@withContext
-            val content = messageEventContentFromMarkdown(newText)
-            runCatching { room.edit(eventId, content) }
+            runCatchingUnlessCancelled {
+                val room = checkNotNull(getRoom(roomId)) { "Room $roomId not found" }
+                room.edit(eventId, messageEventContentFromMarkdown(newText))
+            }
         }
-    }
 
-    suspend fun redactMessage(timeline: Timeline, eventId: String) {
+    suspend fun redactMessage(timeline: Timeline, eventId: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             syncRetryJob?.cancel()
             syncRetryJob = null
             syncRetryCount = 0
-            runCatching {
+            runCatchingUnlessCancelled {
                 timeline.redactEvent(EventOrTransactionId.EventId(eventId), null)
             }
         }
-    }
 
-    suspend fun toggleReaction(timeline: Timeline, eventId: String, emoji: String) {
+    suspend fun toggleReaction(timeline: Timeline, eventId: String, emoji: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             syncRetryJob?.cancel()
             syncRetryJob = null
             syncRetryCount = 0
-            runCatching {
+            runCatchingUnlessCancelled {
                 timeline.toggleReaction(EventOrTransactionId.EventId(eventId), emoji)
-            }
+            }.map { }
         }
-    }
 
     suspend fun sendImageFile(timeline: Timeline, file: File, mimeType: String?) {
         withContext(Dispatchers.IO) {
@@ -2867,17 +2871,6 @@ class MatrixClientManager(
     }
 }
 
-class TimelineSession(
-    val room: Room,
-    val timeline: Timeline,
-    private val handle: TaskHandle,
-) {
-    fun close() {
-        handle.cancel()
-        timeline.close()
-    }
-}
-
 private const val INITIAL_SYNC_WAIT_MS = 2 * 60 * 1000L
 
 /**
@@ -2925,7 +2918,7 @@ internal fun buildBridgeStatuses(
                     msg.contains("scollegata") ||
                     msg.contains("scollegato") ||
                     ((msg.contains("your logins:") || msg.contains("logout <login id>")) &&
-                        parseBridgeLogins(bot.lastMessage).isEmpty())
+                        hasNoListedLogins(bot.lastMessage))
             }
             val hasBridgedChats = summaries.any { !it.isBridgeBotRoom && it.network == net }
             val isExplicitlyDisconnected = hasBotConfirmedLogout || net in disconnectedNetworks

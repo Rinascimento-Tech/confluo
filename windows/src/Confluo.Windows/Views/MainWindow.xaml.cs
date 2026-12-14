@@ -42,11 +42,10 @@ public sealed partial class MainWindow : Window
             if (DispatcherQueue.HasThreadAccess)
             {
                 action();
+                return true;
             }
-            else
-            {
-                DispatcherQueue.TryEnqueue(() => action());
-            }
+
+            return DispatcherQueue.TryEnqueue(() => action());
         };
         _viewModel.PropertyChanged += ViewModel_PropertyChanged;
         _viewModel.ActiveMessages.CollectionChanged += ActiveMessages_CollectionChanged;

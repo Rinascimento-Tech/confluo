@@ -411,7 +411,7 @@ impl AppData {
         out
     }
 
-    pub fn is_bot_logout_message(msg: &str) -> bool {
+    pub fn is_bot_logout_confirmation(msg: &str) -> bool {
         let lower = msg.trim().to_lowercase();
         lower.contains("successfully logged out")
             || lower.contains("you have been logged out")
@@ -420,6 +420,11 @@ impl AppData {
             || lower.starts_with("logged out ")
             || lower.contains("deleted login")
             || lower.contains("removed login")
+    }
+
+    pub fn is_bot_logout_message(msg: &str) -> bool {
+        let lower = msg.trim().to_lowercase();
+        Self::is_bot_logout_confirmation(msg)
             || lower.contains("not logged in")
             || lower.contains("no logins")
             || lower.contains("no usable logins")
@@ -427,7 +432,7 @@ impl AppData {
             || lower.contains("don't have any logins")
             || lower.contains("have no logins")
             || ((lower.contains("your logins:") || lower.contains("logout <login id>"))
-                && confluo_core::source_wizard::parse_bridge_logins(msg).is_empty())
+                && confluo_core::source_wizard::has_no_listed_logins(msg))
     }
 
     /// Returns non-AI bridge networks whose management bot room confirms a logout
@@ -438,7 +443,7 @@ impl AppData {
             if room.is_bridge_bot_room
                 && room.network != BridgeNetwork::Matrix
                 && room.network.category() != BridgeCategory::Ai
-                && Self::is_bot_logout_message(&room.last_message)
+                && Self::is_bot_logout_confirmation(&room.last_message)
             {
                 logged_out_nets.insert(room.network);
             }
@@ -626,8 +631,10 @@ impl AppData {
                     existing.unread_count = incoming.unread_count;
                 }
                 existing.is_encrypted = existing.is_encrypted || incoming.is_encrypted;
-                existing.is_pinned = incoming.is_pinned;
-                existing.is_low_priority = incoming.is_low_priority;
+                if batch.tagged_room_ids.contains(&room_id) {
+                    existing.is_pinned = incoming.is_pinned;
+                    existing.is_low_priority = incoming.is_low_priority;
+                }
                 if incoming.network != BridgeNetwork::Matrix {
                     existing.network = incoming.network;
                 }
@@ -917,6 +924,36 @@ mod tests {
     }
 
     #[test]
+    fn delta_sync_without_room_tags_keeps_pinned_and_low_priority() {
+        let mut data = AppData::default();
+        let mut archived = sample_room("!archived", BridgeNetwork::Matrix, 0, 1_000);
+        archived.is_pinned = true;
+        archived.is_low_priority = true;
+        data.apply_sync_batch(SyncBatch {
+            rooms: vec![archived],
+            tagged_room_ids: HashSet::from(["!archived".to_string()]),
+            ..Default::default()
+        });
+
+        data.apply_sync_batch(SyncBatch {
+            rooms: vec![sample_room("!archived", BridgeNetwork::Matrix, 1, 2_000)],
+            ..Default::default()
+        });
+        let room = data.rooms.get("!archived").expect("room must exist");
+        assert!(room.is_pinned);
+        assert!(room.is_low_priority);
+
+        data.apply_sync_batch(SyncBatch {
+            rooms: vec![sample_room("!archived", BridgeNetwork::Matrix, 0, 3_000)],
+            tagged_room_ids: HashSet::from(["!archived".to_string()]),
+            ..Default::default()
+        });
+        let room = data.rooms.get("!archived").expect("room must exist");
+        assert!(!room.is_pinned);
+        assert!(!room.is_low_priority);
+    }
+
+    #[test]
     fn clear_network_chats_hides_bridge_rooms_and_keeps_bot_room() {
         let mut data = AppData::default();
         let mut wa_bot = sample_room("!wa_bot", BridgeNetwork::WhatsApp, 0, 1000);
@@ -959,6 +996,58 @@ mod tests {
         assert!(!AppData::is_bot_logout_message(
             "Usage: `!wa logout <login ID>`\n\nYour logins:\n* `393331234567` (Lorenzo)"
         ));
+        assert!(!AppData::is_bot_logout_message(
+            "Your logins:\n- alice (Alice) - CONNECTED"
+        ));
+    }
+
+    #[test]
+    fn bot_logout_confirmation_ignores_ambiguous_messages() {
+        assert!(AppData::is_bot_logout_confirmation(
+            "Successfully logged out"
+        ));
+        assert!(AppData::is_bot_logout_confirmation("Logged out"));
+        assert!(!AppData::is_bot_logout_confirmation(
+            "⚠️ Your message was not bridged: You're not logged in (no usable logins found)"
+        ));
+        assert!(!AppData::is_bot_logout_confirmation(
+            "Usage: `!wa logout <login ID>`\n\nYour logins:"
+        ));
+        assert!(!AppData::is_bot_logout_confirmation(
+            "Your logins:\n- alice (Alice) - CONNECTED"
+        ));
+    }
+
+    fn data_with_whatsapp_bot_message(last_message: &str) -> AppData {
+        let mut data = AppData::default();
+        let mut wa_bot = sample_room("!wa_bot", BridgeNetwork::WhatsApp, 0, 1000);
+        wa_bot.is_bridge_bot_room = true;
+        wa_bot.last_message = last_message.into();
+        let wa_chat = sample_room("!wa_chat", BridgeNetwork::WhatsApp, 0, 1500);
+        data.apply_sync_batch(SyncBatch {
+            rooms: vec![wa_bot, wa_chat],
+            ..Default::default()
+        });
+        data
+    }
+
+    #[test]
+    fn orphaned_logout_scan_only_triggers_on_explicit_confirmation() {
+        assert!(data_with_whatsapp_bot_message(
+            "⚠️ Your message was not bridged: You're not logged in"
+        )
+        .networks_with_orphaned_logout_chats()
+        .is_empty());
+        assert!(
+            data_with_whatsapp_bot_message("Your logins:\n- alice (Alice) - CONNECTED")
+                .networks_with_orphaned_logout_chats()
+                .is_empty()
+        );
+        assert_eq!(
+            data_with_whatsapp_bot_message("Successfully logged out")
+                .networks_with_orphaned_logout_chats(),
+            vec![BridgeNetwork::WhatsApp]
+        );
     }
 
     #[test]
@@ -978,7 +1067,7 @@ mod tests {
         // parse_sync_response reports is_bridge_bot_room = false and network = Matrix.
         let mut bot_delta = sample_room("!ig_bot", BridgeNetwork::Matrix, 1, 2000);
         bot_delta.display_name = "!ig_bot".into();
-        bot_delta.last_message = "Usage: `!ig logout <login ID>`\n\nYour logins:".into();
+        bot_delta.last_message = "Successfully logged out.".into();
         bot_delta.is_bridge_bot_room = false;
 
         data.apply_sync_batch(SyncBatch {

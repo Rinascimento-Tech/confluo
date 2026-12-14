@@ -875,6 +875,7 @@ public sealed class MatrixHttpClient : IMatrixClient
         var isSpace = false;
         var isPinned = false;
         var isLowPriority = false;
+        var hasRoomTags = false;
         var isMarkedUnread = false;
 
         var memberIds = new HashSet<string>(StringComparer.Ordinal);
@@ -1030,6 +1031,7 @@ public sealed class MatrixHttpClient : IMatrixClient
 
                 if (type == "m.tag" && content.TryGetProperty("tags", out var tags) && tags.ValueKind == JsonValueKind.Object)
                 {
+                    hasRoomTags = true;
                     isPinned = tags.TryGetProperty("m.favourite", out _);
                     isLowPriority = tags.TryGetProperty("m.lowpriority", out _);
                 }
@@ -1133,7 +1135,7 @@ public sealed class MatrixHttpClient : IMatrixClient
             JoinedMembersCount: Math.Max(joinedMembersCount, memberList.Count),
             IsWhatsAppStatus: isWhatsAppStatus);
 
-        return new RoomSyncUpdate(summary, enrichedMessages, prevBatch, typingUserIds);
+        return new RoomSyncUpdate(summary, enrichedMessages, prevBatch, typingUserIds, hasRoomTags);
     }
 
     private static List<ChatMessage> ParseTimelineEvents(

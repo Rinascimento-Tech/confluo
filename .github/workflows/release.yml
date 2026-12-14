@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing git tag / GitHub Release tag (e.g. v1.0.4)'
+        description: 'Existing git tag / GitHub Release tag (e.g. v1.0.9)'
         required: true
         type: string
 
@@ -19,7 +19,7 @@ env:
 
 jobs:
   windows:
-    name: Build Windows x64
+    name: Build Windows x64 (Installer + Portable ZIP)
     runs-on: windows-latest
     steps:
       - name: Checkout tag
@@ -34,6 +34,9 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
+
+      - name: Run Confluo.Core unit tests
+        run: dotnet test windows/tests/Confluo.Core.Tests/Confluo.Core.Tests.csproj -c Release
 
       - name: Publish self-contained WinUI 3 app (x64)
         run: |
@@ -51,27 +54,54 @@ jobs:
           mkdir -p windows/publish/win-x64/backend
           cp -r backend/confluo_setup.py backend/docker-compose.yml backend/.env.example \
             backend/setup.bat backend/relay backend/custom-bridge backend/ai-bot \
-            backend/stt \
+            backend/stt backend/sygnal \
             windows/publish/win-x64/backend/
           find windows/publish/win-x64/backend -type d \( -name tests -o -name __pycache__ \) -prune -exec rm -rf {} +
 
-      - name: Package Windows ZIP
+      - name: Build Windows installer (Inno Setup)
+        shell: pwsh
         run: |
           $version = $env:RELEASE_TAG -replace '^v', ''
-          mkdir -Force release-out
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc "/DAppVersion=$version" windows/installer/confluo.iss
+
+      - name: Package Windows installer and portable ZIP
+        shell: pwsh
+        run: |
+          $version = $env:RELEASE_TAG -replace '^v', ''
+          New-Item -ItemType Directory -Force -Path release-out | Out-Null
+          Copy-Item "windows/publish/installer/Confluo-$version-Setup-x64.exe" "release-out/Confluo-$version-Setup-x64.exe"
           Compress-Archive -Path windows/publish/win-x64/* -DestinationPath "release-out/Confluo-$version-Windows-x64.zip" -Force
 
-      - name: Upload Windows artifact
+      - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
           name: release-windows
-          path: release-out/Confluo-*-Windows-x64.zip
+          path: |
+            release-out/Confluo-*-Setup-x64.exe
+            release-out/Confluo-*-Windows-x64.zip
           if-no-files-found: error
 
   linux:
-    name: Build Linux x86_64
-    runs-on: ubuntu-latest
+    name: Build Linux x86_64 (.tar.gz, .deb, .rpm, Arch, Flatpak)
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      tar_sha256: ${{ steps.sha.outputs.tar_sha256 }}
+      license_sha256: ${{ steps.sha.outputs.license_sha256 }}
     steps:
+      - name: Resolve release metadata
+        id: meta
+        run: |
+          TAG="${RELEASE_TAG}"
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
       - name: Checkout tag
         run: |
           git init --object-format=sha256 .
@@ -79,58 +109,82 @@ jobs:
           git fetch --depth=1 origin "refs/tags/${RELEASE_TAG}"
           git checkout FETCH_HEAD
 
-      - name: Install GTK4, Libadwaita, and WebKitGTK dependencies
+      - name: Install build and packaging dependencies
         run: |
           sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
           sudo apt-get update
-          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev pkg-config
+          sudo apt-get install -y \
+            libgtk-4-dev \
+            libadwaita-1-dev \
+            libwebkitgtk-6.0-dev \
+            pkg-config \
+            flatpak \
+            flatpak-builder
 
       - name: Build release binary
         working-directory: linux
         run: cargo build --release --workspace
 
-      - name: Package .deb and .tar.gz
+      - name: Package tarball (.tar.gz)
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
         run: |
-          mkdir -p release-out
-          VERSION="${RELEASE_TAG#v}"
-          PKG_DIR="pkg-deb"
-          mkdir -p "$PKG_DIR/DEBIAN" \
-            "$PKG_DIR/usr/bin" \
-            "$PKG_DIR/usr/share/applications" \
-            "$PKG_DIR/usr/share/icons/hicolor/256x256/apps"
-
-          install -m 755 linux/target/release/confluo "$PKG_DIR/usr/bin/confluo"
-          install -m 644 linux/assets/it.farnararo.confluo.desktop "$PKG_DIR/usr/share/applications/it.farnararo.confluo.desktop"
-          install -m 644 linux/assets/confluo_logo.png "$PKG_DIR/usr/share/icons/hicolor/256x256/apps/it.farnararo.confluo.png"
-
-          cat > "$PKG_DIR/DEBIAN/control" <<EOF
-          Package: confluo
-          Version: ${VERSION}
-          Section: net
-          Priority: optional
-          Architecture: amd64
-          Depends: libgtk-4-1, libadwaita-1-0, libwebkitgtk-6.0-4
-          Maintainer: Confluo <https://getconfluo.it>
-          Homepage: https://getconfluo.it
-          Description: Unified self-hosted Matrix inbox for Linux
-           Native GTK4/Libadwaita client unifying 29 messaging, social,
-           marketplace, and AI networks on your own Matrix homeserver.
-          EOF
-
-          dpkg-deb --build "$PKG_DIR" "release-out/confluo-${VERSION}-linux-x86_64.deb"
-
           TAR_DIR="confluo-${VERSION}-linux-x86_64"
-          mkdir -p "$TAR_DIR"
-          install -m 755 linux/target/release/confluo "$TAR_DIR/confluo"
-          install -m 644 linux/assets/it.farnararo.confluo.desktop "$TAR_DIR/it.farnararo.confluo.desktop"
-          install -m 644 linux/assets/confluo_logo.png "$TAR_DIR/confluo_logo.png"
-          tar -czf "release-out/confluo-${VERSION}-linux-x86_64.tar.gz" "$TAR_DIR"
+          mkdir -p "release-out/${TAR_DIR}"
+          install -m 755 linux/target/release/confluo "release-out/${TAR_DIR}/confluo"
+          install -m 644 linux/assets/it.farnararo.confluo.desktop "release-out/${TAR_DIR}/"
+          install -m 644 linux/assets/confluo_logo.png "release-out/${TAR_DIR}/"
+          install -m 644 linux/packaging/it.farnararo.confluo.metainfo.xml "release-out/${TAR_DIR}/"
+          tar -C release-out -czf "release-out/confluo-${VERSION}-linux-x86_64.tar.gz" "${TAR_DIR}"
+          rm -rf "release-out/${TAR_DIR}"
+
+      - name: Install nFPM
+        run: |
+          NFPM_VERSION="2.41.2"
+          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin nfpm
+          nfpm --version
+
+      - name: Build .deb, .rpm, and Arch .pkg.tar.zst packages
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          nfpm package --config linux/packaging/nfpm.yaml --packager deb --target "release-out/confluo-${VERSION}-linux-x86_64.deb"
+          nfpm package --config linux/packaging/nfpm.yaml --packager rpm --target "release-out/confluo-${VERSION}-linux-x86_64.rpm"
+          nfpm package --config linux/packaging/nfpm.yaml --packager archlinux --target "release-out/confluo-${VERSION}-linux-x86_64.pkg.tar.zst"
+
+      - name: Build Flatpak bundle (.flatpak)
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub org.gnome.Platform//48 org.gnome.Sdk//48
+          flatpak-builder --user --force-clean --repo=flatpak-repo flatpak-build \
+            linux/packaging/flatpak/it.farnararo.confluo.yml
+          flatpak build-bundle flatpak-repo "release-out/confluo-${VERSION}-linux-x86_64.flatpak" \
+            it.farnararo.confluo \
+            --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo
+
+      - name: Compute tarball and LICENSE SHA256
+        id: sha
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          TAR_SHA256="$(sha256sum "release-out/confluo-${VERSION}-linux-x86_64.tar.gz" | awk '{print $1}')"
+          LICENSE_SHA256="$(sha256sum LICENSE | awk '{print $1}')"
+          echo "tar_sha256=${TAR_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "license_sha256=${LICENSE_SHA256}" >> "$GITHUB_OUTPUT"
 
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@v4
         with:
           name: release-linux
-          path: release-out/*
+          path: |
+            release-out/confluo-*-linux-x86_64.tar.gz
+            release-out/confluo-*-linux-x86_64.deb
+            release-out/confluo-*-linux-x86_64.rpm
+            release-out/confluo-*-linux-x86_64.pkg.tar.zst
+            release-out/confluo-*-linux-x86_64.flatpak
           if-no-files-found: error
 
   macos:
@@ -163,7 +217,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
 
-      - name: Package macOS DMG
+      - name: Stage app bundle, sign, and package DMG
         run: |
           VERSION="${RELEASE_TAG#v}"
           mkdir -p release-out dmg-staging
@@ -171,9 +225,17 @@ jobs:
           mkdir -p dmg-staging/Confluo.app/Contents/Resources/backend
           cp -R backend/confluo_setup.py backend/docker-compose.yml backend/.env.example \
             backend/setup.sh backend/relay backend/custom-bridge backend/ai-bot \
-            backend/stt \
+            backend/stt backend/sygnal \
             dmg-staging/Confluo.app/Contents/Resources/backend/
           find dmg-staging/Confluo.app/Contents/Resources/backend -type d \( -name tests -o -name __pycache__ \) -prune -exec rm -rf {} +
+
+          # Ad-hoc sign the final bundle (including embedded resources) so Apple Silicon
+          # does not reject the bundle as damaged due to a missing/broken code signature.
+          codesign --force --deep --sign - \
+            --entitlements apple/ConfluoApp/macOS/Confluo.entitlements \
+            dmg-staging/Confluo.app
+          codesign --verify --deep --strict dmg-staging/Confluo.app
+
           ln -s /Applications dmg-staging/Applications
           hdiutil create \
             -volname "Confluo" \
@@ -190,8 +252,8 @@ jobs:
           if-no-files-found: error
 
   publish:
-    name: Attach assets to GitHub Release
-    runs-on: ubuntu-latest
+    name: Attach assets and checksums to GitHub Release
+    runs-on: ubuntu-24.04
     needs: [windows, linux, macos]
     steps:
       - name: Download all release artifacts
@@ -199,6 +261,12 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt from final release assets
+        working-directory: dist
+        run: |
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
 
       - name: Ensure release exists and upload assets
         env:
@@ -214,3 +282,88 @@ jobs:
           gh release upload "${RELEASE_TAG}" dist/* \
             --repo "${{ github.repository }}" \
             --clobber
+
+  publish-aur:
+    name: Update AUR confluo-bin
+    needs: [linux, publish]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check AUR SSH key secret
+        id: aur
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          if [ -n "$AUR_SSH_PRIVATE_KEY" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "AUR_SSH_PRIVATE_KEY secret not configured; skipping AUR publish."
+          fi
+
+      - name: Checkout tag
+        if: steps.aur.outputs.enabled == 'true'
+        env:
+          TAG: ${{ needs.linux.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPO: ${{ github.repository }}
+        run: |
+          git init --object-format=sha256 .
+          git fetch --depth=1 "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPO}.git" "refs/tags/${TAG}"
+          git checkout FETCH_HEAD
+
+      - name: Configure SSH for AUR
+        if: steps.aur.outputs.enabled == 'true'
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > ~/.ssh/aur
+          chmod 600 ~/.ssh/aur
+          ssh-keyscan -t ed25519,rsa aur.archlinux.org >> ~/.ssh/known_hosts
+          cat <<'EOF' > ~/.ssh/config
+          Host aur.archlinux.org
+            IdentityFile ~/.ssh/aur
+            User aur
+          EOF
+
+      - name: Update and push confluo-bin PKGBUILD to AUR
+        if: steps.aur.outputs.enabled == 'true'
+        env:
+          VERSION: ${{ needs.linux.outputs.version }}
+          TAR_SHA256: ${{ needs.linux.outputs.tar_sha256 }}
+          LICENSE_SHA256: ${{ needs.linux.outputs.license_sha256 }}
+        run: |
+          if [[ "$VERSION" == *-* ]]; then
+            echo "Skipping AUR publish for pre-release version: $VERSION"
+            exit 0
+          fi
+
+          git clone ssh://aur@aur.archlinux.org/confluo-bin.git aur-repo
+          cp linux/packaging/arch/PKGBUILD aur-repo/PKGBUILD
+          sed -i "s/^pkgver=.*/pkgver=${VERSION}/" aur-repo/PKGBUILD
+          sed -i "s/^pkgrel=.*/pkgrel=1/" aur-repo/PKGBUILD
+          python3 - <<'PY'
+          import os, pathlib, re
+          p = pathlib.Path("aur-repo/PKGBUILD")
+          text = p.read_text()
+          new_sums = (
+              "sha256sums=(\n"
+              f"  '{os.environ['TAR_SHA256']}'\n"
+              f"  '{os.environ['LICENSE_SHA256']}'\n"
+              ")"
+          )
+          text = re.sub(r"sha256sums=\([^)]*\)", new_sums, text, flags=re.S)
+          p.write_text(text)
+          PY
+
+          docker run --rm -v "$(pwd)/aur-repo:/pkg:ro" archlinux:base-devel \
+            bash -c "useradd -m builder && su builder -c 'cd /pkg && makepkg --printsrcinfo'" > aur-repo/.SRCINFO
+
+          cd aur-repo
+          git config user.name "Confluo Release Bot"
+          git config user.email "release@getconfluo.it"
+          git add PKGBUILD .SRCINFO
+          if ! git diff --cached --quiet; then
+            git commit -m "Update confluo-bin to ${VERSION}"
+            git push origin master
+          fi

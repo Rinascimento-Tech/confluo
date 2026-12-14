@@ -24,6 +24,7 @@ from connectors.base import (
     parse_retry_after,
     validate_portal_base_url,
 )
+from connectors.session_rollback import SessionRollbackMixin
 
 DEFAULT_VINTED_BASE_URL = "https://www.vinted.it"
 DEFAULT_VINTED_USER_AGENT = (
@@ -117,9 +118,18 @@ def _is_antibot_response(resp: httpx.Response) -> bool:
     )
 
 
-class VintedConnector(BaseConnector):
+class VintedConnector(BaseConnector, SessionRollbackMixin):
     """Bridges Vinted buyer/seller conversations via Vinted web v2 endpoints."""
 
+    session_attributes = (
+        "base_url",
+        "cookies",
+        "csrf_token",
+        "user_id",
+        "username",
+        "user_agent",
+        "_conv_markers",
+    )
     name = "vinted"
     display_name = "Vinted"
     bot_localpart = "vintedbot"
@@ -271,6 +281,9 @@ class VintedConnector(BaseConnector):
         return headers
 
     async def login_with_input(self, raw_input: str) -> dict[str, Any]:
+        return await self._login_or_restore(lambda: self._login_with_input(raw_input))
+
+    async def _login_with_input(self, raw_input: str) -> dict[str, Any]:
         text = raw_input.strip()
         if not text:
             raise ValueError("Credenziali Vinted mancanti.")

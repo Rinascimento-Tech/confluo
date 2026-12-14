@@ -94,6 +94,7 @@ public sealed partial class ConfluoViewModel
         _disconnectedNetworks.Clear();
         _hiddenLeavingRoomIdsByNetwork.Clear();
         _optimisticReadTracker.ClearAll();
+        _bridgeSyncTracker.Clear();
         lock (_ownGhostLock)
         {
             _ownBridgeGhostIds = new HashSet<string>(StringComparer.Ordinal);

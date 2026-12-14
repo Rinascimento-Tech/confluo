@@ -237,6 +237,60 @@ class BridgeStatusBuilderTest {
         assertTrue(subito.summary.contains("Scollegato"))
     }
 
+    private fun whatsAppStatusForBotMessage(botMessage: String) = buildBridgeStatuses(
+        summaries = listOf(
+            ChatRoomSummary(
+                id = "!wa-bot:example.org",
+                displayName = "WhatsApp bridge bot",
+                lastMessage = botMessage,
+                lastTimestampMs = 5000L,
+                unreadCount = 0,
+                isEncrypted = false,
+                isDirect = true,
+                isPinned = false,
+                isLowPriority = false,
+                network = BridgeNetwork.WHATSAPP,
+                avatarUrl = null,
+                isBridgeBotRoom = true,
+                memberUserIds = listOf("@alice:example.org", "@whatsappbot:example.org"),
+                joinedMembersCount = 2,
+            ),
+            ChatRoomSummary(
+                id = "!wa-chat:example.org",
+                displayName = "Marco",
+                lastMessage = "Ciao",
+                lastTimestampMs = 4000L,
+                unreadCount = 0,
+                isEncrypted = false,
+                isDirect = true,
+                isPinned = false,
+                isLowPriority = false,
+                network = BridgeNetwork.WHATSAPP,
+                avatarUrl = null,
+                isBridgeBotRoom = false,
+                memberUserIds = listOf("@alice:example.org", "@whatsapp_123:example.org"),
+                joinedMembersCount = 2,
+            ),
+        ),
+        domain = "example.org",
+        readyNetworks = readyNetworks,
+    ).first { it.network == BridgeNetwork.WHATSAPP }
+
+    @Test
+    fun notLoggedInBotMessageMarksBridgeDisconnected() {
+        assertFalse(whatsAppStatusForBotMessage("⚠️ Your message was not bridged: You're not logged in").isConnected)
+    }
+
+    @Test
+    fun emptyLogoutLoginListMarksBridgeDisconnected() {
+        assertFalse(whatsAppStatusForBotMessage("Usage: `!wa logout <login ID>`\n\nYour logins:").isConnected)
+    }
+
+    @Test
+    fun logoutLoginListWithoutBackticksKeepsBridgeConnected() {
+        assertTrue(whatsAppStatusForBotMessage("Your logins:\n- alice (Alice) - CONNECTED").isConnected)
+    }
+
     @Test
     fun emptyAccountStopsInitialSyncSpinnerAfterGraceWindow() {
         val loginTs = 1_000_000L

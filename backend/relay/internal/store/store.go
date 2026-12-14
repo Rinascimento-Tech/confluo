@@ -43,17 +43,22 @@ func DefaultPricing() Pricing {
 }
 
 type Account struct {
-	Slug            string    `json:"slug"`
-	TokenHash       string    `json:"token_hash"`
-	CreatedAt       time.Time `json:"created_at"`
-	LastConnectedAt time.Time `json:"last_connected_at,omitempty"`
-	LastSeenAt      time.Time `json:"last_seen_at,omitempty"`
-	TrialExpiresAt  time.Time `json:"trial_expires_at"`
-	PaidUntil       time.Time `json:"paid_until,omitempty"`
-	Suspended       bool      `json:"suspended,omitempty"`
-	RequestsTotal   int64     `json:"requests_total,omitempty"`
-	BytesIn         int64     `json:"bytes_in,omitempty"`
-	BytesOut        int64     `json:"bytes_out,omitempty"`
+	Slug             string    `json:"slug"`
+	TokenHash        string    `json:"token_hash"`
+	CreatedAt        time.Time `json:"created_at"`
+	LastConnectedAt  time.Time `json:"last_connected_at,omitempty"`
+	LastSeenAt       time.Time `json:"last_seen_at,omitempty"`
+	TrialExpiresAt   time.Time `json:"trial_expires_at"`
+	PaidUntil        time.Time `json:"paid_until,omitempty"`
+	AdminSuspended   bool      `json:"suspended,omitempty"`
+	BillingSuspended bool      `json:"billing_suspended,omitempty"`
+	RequestsTotal    int64     `json:"requests_total,omitempty"`
+	BytesIn          int64     `json:"bytes_in,omitempty"`
+	BytesOut         int64     `json:"bytes_out,omitempty"`
+}
+
+func (a Account) IsSuspended() bool {
+	return a.AdminSuspended || a.BillingSuspended
 }
 
 type AccountStats struct {
@@ -65,7 +70,7 @@ type AccountStats struct {
 
 // EffectiveStatus returns "suspended", "active", "trial", or "expired".
 func (a Account) EffectiveStatus(now time.Time) string {
-	if a.Suspended {
+	if a.IsSuspended() {
 		return "suspended"
 	}
 	if !a.PaidUntil.IsZero() && now.Before(a.PaidUntil) {
@@ -334,7 +339,7 @@ func (s *Store) PruneStale(neverConnectedTTL, expiredTTL time.Duration) []string
 func (s *Store) pruneStaleLocked(now time.Time, neverConnectedTTL, expiredTTL time.Duration) []string {
 	var removed []string
 	for slug, acc := range s.accounts {
-		if acc.Suspended {
+		if acc.IsSuspended() {
 			continue
 		}
 		if acc.LastConnectedAt.IsZero() && acc.PaidUntil.IsZero() && neverConnectedTTL > 0 && now.Sub(acc.CreatedAt) > neverConnectedTTL {
@@ -398,8 +403,8 @@ func (s *Store) Authenticate(token string) (Account, bool) {
 	return Account{}, false
 }
 
-// SetSuspended pauses or resumes an account and persists the change.
-func (s *Store) SetSuspended(slug string, suspended bool) (Account, error) {
+// SetAdminSuspended pauses or resumes an account and persists the change.
+func (s *Store) SetAdminSuspended(slug string, suspended bool) (Account, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	acc, ok := s.accounts[slug]
@@ -407,7 +412,7 @@ func (s *Store) SetSuspended(slug string, suspended bool) (Account, error) {
 		return Account{}, os.ErrNotExist
 	}
 	prev := acc
-	acc.Suspended = suspended
+	acc.AdminSuspended = suspended
 	s.accounts[slug] = acc
 	if err := s.saveLocked(); err != nil {
 		s.accounts[slug] = prev
@@ -464,11 +469,11 @@ func (s *Store) ApplyBillingEvent(slug, event string, paidUntil time.Time) (Acco
 			paidUntil = s.nowFunc().UTC().Add(30 * 24 * time.Hour)
 		}
 		acc.PaidUntil = paidUntil.UTC()
-		acc.Suspended = false
+		acc.BillingSuspended = false
 	case "subscription.canceled":
 		acc.PaidUntil = time.Time{}
 	case "account.suspended":
-		acc.Suspended = true
+		acc.BillingSuspended = true
 	default:
 		return Account{}, errors.New("unsupported billing event")
 	}
