@@ -81,7 +81,7 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="68" />
                 <ColumnDefinition x:Name="InboxColumn" Width="290" />
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition x:Name="ContentColumn" Width="*" />
             </Grid.ColumnDefinitions>
 
             <!-- Left Navigation Rail -->
@@ -278,7 +278,9 @@
                     x:Name="RoomsListView"
                     Grid.Row="4"
                     SelectionMode="Single"
+                    IsItemClickEnabled="True"
                     Padding="6,0,6,12"
+                    ItemClick="RoomsListView_ItemClick"
                     SelectionChanged="RoomsListView_SelectionChanged">
                     <ListView.ItemContainerStyle>
                         <Style TargetType="ListViewItem">
