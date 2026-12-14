@@ -60,3 +60,13 @@ xcodebuild -project Confluo.xcodeproj \
   CODE_SIGNING_ALLOWED=NO \
   build
 ```
+
+## Installing the direct-download macOS DMG
+
+Direct-download release DMGs are currently ad-hoc signed (not notarized with an Apple Developer ID) and ship with App Sandbox disabled so the built-in backend setup wizard can invoke `python3`, `docker`, and `ssh`.
+
+If macOS Gatekeeper blocks the first launch after dragging `Confluo.app` into `/Applications`, remove the quarantine attribute once:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Confluo.app
+```
