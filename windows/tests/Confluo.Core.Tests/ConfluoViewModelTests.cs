@@ -380,7 +380,10 @@ public sealed partial class ConfluoViewModelTests
                 ct);
         };
 
-        using var vm = new ConfluoViewModel(fake, store);
+        using var vm = new ConfluoViewModel(
+            fake,
+            store,
+            clock: () => DateTimeOffset.FromUnixTimeMilliseconds(2000));
         vm.NewIncomingMessage += (_, message) => raisedEventIds.Add(message.EventId);
         await vm.TryRestoreSessionAsync();
         await secondBatchApplied.Task.WaitAsync(TimeSpan.FromSeconds(5));
