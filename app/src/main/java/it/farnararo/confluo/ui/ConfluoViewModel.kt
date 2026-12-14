@@ -699,6 +699,19 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
     val reachedTimelineStart: StateFlow<Boolean> = _reachedTimelineStart.asStateFlow()
 
     private val reachedStartByRoom = mutableSetOf<String>()
+    private var inFlightPaginationCount = 0
+
+    private fun beginPagination(generation: Long) {
+        if (generation != openGeneration) return
+        inFlightPaginationCount++
+        _isPaginatingHistory.value = true
+    }
+
+    private fun endPagination(generation: Long) {
+        if (generation != openGeneration) return
+        inFlightPaginationCount = (inFlightPaginationCount - 1).coerceAtLeast(0)
+        _isPaginatingHistory.value = inFlightPaginationCount > 0
+    }
 
     /**
      * Opens a timeline session for every id in [memberIds] that is still part of the chat opened
@@ -746,19 +759,27 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
             if (!TimelineHistoryPolicy.shouldContinueInitialBackPagination(visibleCount, rounds, hitStart)) {
                 break
             }
-            _isPaginatingHistory.value = true
-            hitStart = try {
+            beginPagination(generation)
+            val result = try {
                 withContext(Dispatchers.IO) {
-                    runCatching { session.timeline.paginateBackwards(INITIAL_HISTORY_PAGE_SIZE) }
-                        .getOrDefault(true)
+                    it.farnararo.confluo.data.runCatchingUnlessCancelled {
+                        session.timeline.paginateBackwards(INITIAL_HISTORY_PAGE_SIZE)
+                    }
                 }
             } finally {
-                _isPaginatingHistory.value = false
+                endPagination(generation)
             }
+            if (result.isFailure) {
+                // Transient error: stop initial loop without marking timeline start as reached.
+                break
+            }
+            hitStart = result.getOrDefault(false)
             rounds++
             if (hitStart) {
-                reachedStartByRoom.add(memberId)
-                updateReachedTimelineStart()
+                if (generation == openGeneration) {
+                    reachedStartByRoom.add(memberId)
+                    updateReachedTimelineStart()
+                }
                 break
             }
             delay(120L)
@@ -853,6 +874,7 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
         activeTimelineSessions.clear()
         timelinesByRoom.clear()
         reachedStartByRoom.clear()
+        inFlightPaginationCount = 0
         _isPaginatingHistory.value = false
         _reachedTimelineStart.value = false
         openGroupDefaultRoomId = null
@@ -876,14 +898,15 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
             updateReachedTimelineStart()
             return
         }
-        _isPaginatingHistory.value = true
+        beginPagination(generation)
         timelineJobs += viewModelScope.launch {
             try {
                 for ((roomId, session) in targets) {
                     if (generation != openGeneration) return@launch
                     val hitStart = withContext(Dispatchers.IO) {
-                        runCatching { session.timeline.paginateBackwards(INITIAL_HISTORY_PAGE_SIZE) }
-                            .getOrDefault(false)
+                        it.farnararo.confluo.data.runCatchingUnlessCancelled {
+                            session.timeline.paginateBackwards(INITIAL_HISTORY_PAGE_SIZE)
+                        }.getOrDefault(false)
                     }
                     if (hitStart && generation == openGeneration) {
                         reachedStartByRoom.add(roomId)
@@ -893,9 +916,7 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
                     updateReachedTimelineStart()
                 }
             } finally {
-                if (generation == openGeneration) {
-                    _isPaginatingHistory.value = false
-                }
+                endPagination(generation)
             }
         }
     }

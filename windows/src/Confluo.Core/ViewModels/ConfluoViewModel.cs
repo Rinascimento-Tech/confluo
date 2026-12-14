@@ -625,6 +625,7 @@ public sealed partial class ConfluoViewModel : ObservableObject, IDisposable
             _roomsById.Remove(leftId);
             _messagesByRoom.Remove(leftId);
             _prevBatchByRoom.Remove(leftId);
+            _reachedHistoryStartRooms.Remove(leftId);
             _typingByRoom.Remove(leftId);
             foreach (var hiddenSet in _hiddenLeavingRoomIdsByNetwork.Values)
             {
@@ -1068,8 +1069,7 @@ public sealed partial class ConfluoViewModel : ObservableObject, IDisposable
             _prevBatchByRoom.TryGetValue(room.Id, out var fromToken);
             var page = await _matrixClient.GetRoomMessagesAsync(room.Id, fromToken, 50, cancellationToken);
             if (string.IsNullOrEmpty(page.EndToken) ||
-                string.Equals(page.EndToken, fromToken, StringComparison.Ordinal) ||
-                page.Messages.Count == 0)
+                string.Equals(page.EndToken, fromToken, StringComparison.Ordinal))
             {
                 _reachedHistoryStartRooms.Add(room.Id);
             }
@@ -2129,6 +2129,7 @@ public sealed partial class ConfluoViewModel : ObservableObject, IDisposable
                 _roomsById.Remove(rid);
                 _messagesByRoom.Remove(rid);
                 _prevBatchByRoom.Remove(rid);
+                _reachedHistoryStartRooms.Remove(rid);
                 _typingByRoom.Remove(rid);
                 _localMarkedUnread.Remove(rid);
                 _optimisticReadTracker.Clear(rid);

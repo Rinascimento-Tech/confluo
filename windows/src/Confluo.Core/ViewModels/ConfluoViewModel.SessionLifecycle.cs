@@ -88,6 +88,7 @@ public sealed partial class ConfluoViewModel
             _transcriptionErrorsByEventId.Clear();
         }
         _prevBatchByRoom.Clear();
+        _reachedHistoryStartRooms.Clear();
         _typingByRoom.Clear();
         _localMarkedUnread.Clear();
         CancelAllBridgeCleanups();

@@ -859,7 +859,7 @@ impl MainWindow {
                     let mut data = self.ctx.data.lock().unwrap();
                     let prev_existing = data.prev_batches.get(&room_id).cloned();
                     match prev_batch {
-                        Some(pb) if !pb.is_empty() && Some(&pb) != prev_existing.as_ref() && !messages.is_empty() => {
+                        Some(pb) if !pb.is_empty() && Some(&pb) != prev_existing.as_ref() => {
                             data.prev_batches.insert(room_id.clone(), pb);
                         }
                         _ => {
@@ -2673,8 +2673,10 @@ impl MainWindow {
                 match ctx_bg.matrix.paginate_messages(&creds, &rid, &from, 50).await {
                     Ok((messages, next_prev)) => {
                         let count = messages.len();
-                        let should_stop = count == 0
-                            || next_prev.as_deref().map(|p| p.is_empty() || p == from.as_str()).unwrap_or(true);
+                        let should_stop = next_prev
+                            .as_deref()
+                            .map(|p| p.is_empty() || p == from.as_str())
+                            .unwrap_or(true);
                         let next_token = next_prev.clone();
                         ctx_bg.emit(UiEvent::OlderMessagesLoaded {
                             room_id: rid.clone(),

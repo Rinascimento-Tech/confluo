@@ -478,6 +478,7 @@ public final class ConfluoStore {
         messagesByRoom = [:]
         typingUsersByRoom = [:]
         prevBatchByRoom = [:]
+        reachedHistoryStartRooms = []
         roomTopics = [:]
         roomAliases = [:]
         memberNamesByRoom = [:]
@@ -703,6 +704,7 @@ public final class ConfluoStore {
                 messagesByRoom.removeValue(forKey: update.roomId)
                 typingUsersByRoom.removeValue(forKey: update.roomId)
                 prevBatchByRoom.removeValue(forKey: update.roomId)
+                reachedHistoryStartRooms.remove(update.roomId)
                 roomTopics.removeValue(forKey: update.roomId)
                 roomAliases.removeValue(forKey: update.roomId)
                 memberNamesByRoom.removeValue(forKey: update.roomId)
@@ -980,9 +982,6 @@ public final class ConfluoStore {
             if let nextPrev = page.prevBatch, !nextPrev.isEmpty, nextPrev != previousToken {
                 prevBatchByRoom[roomId] = nextPrev
             } else {
-                reachedHistoryStartRooms.insert(roomId)
-            }
-            if page.messages.isEmpty {
                 reachedHistoryStartRooms.insert(roomId)
             }
             var existing = messagesByRoom[roomId] ?? []
@@ -1579,6 +1578,7 @@ public final class ConfluoStore {
             messagesByRoom.removeValue(forKey: rid)
             typingUsersByRoom.removeValue(forKey: rid)
             prevBatchByRoom.removeValue(forKey: rid)
+            reachedHistoryStartRooms.remove(rid)
             roomTopics.removeValue(forKey: rid)
             roomAliases.removeValue(forKey: rid)
             memberNamesByRoom.removeValue(forKey: rid)

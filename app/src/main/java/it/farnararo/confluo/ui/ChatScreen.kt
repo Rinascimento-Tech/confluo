@@ -348,6 +348,11 @@ fun ChatScreen(
     var previousLastKey by remember(room?.id) { mutableStateOf<String?>(null) }
     var previousCount by remember(room?.id) { mutableStateOf(0) }
 
+    val currentMessageCount by rememberUpdatedState(messages.size)
+    val currentIsPaginating by rememberUpdatedState(isPaginatingHistory)
+    val currentReachedStart by rememberUpdatedState(reachedTimelineStart)
+    val currentOnPaginateBackwards by rememberUpdatedState(onPaginateBackwards)
+
     LaunchedEffect(listState, room?.id) {
         androidx.compose.runtime.snapshotFlow {
             Triple(
@@ -365,13 +370,13 @@ fun ChatScreen(
             }
             if (TimelineHistoryPolicy.shouldAutoPaginateOnScroll(
                     firstVisibleIndex = firstVisible,
-                    totalMessageCount = messages.size,
-                    isPaginating = isPaginatingHistory,
-                    reachedTimelineStart = reachedTimelineStart,
+                    totalMessageCount = currentMessageCount,
+                    isPaginating = currentIsPaginating,
+                    reachedTimelineStart = currentReachedStart,
                     userScrolledUp = userScrolledAway,
                 )
             ) {
-                onPaginateBackwards()
+                currentOnPaginateBackwards()
             }
         }
     }
