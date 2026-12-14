@@ -62,6 +62,7 @@ import org.matrix.rustcomponents.sdk.AttachmentKind
 import org.matrix.rustcomponents.sdk.AudioInfo
 import org.matrix.rustcomponents.sdk.Client
 import org.matrix.rustcomponents.sdk.ClientBuilder
+import org.matrix.rustcomponents.sdk.SqliteStoreBuilder
 import org.matrix.rustcomponents.sdk.CreateRoomParameters
 import org.matrix.rustcomponents.sdk.EmbeddedEventDetails
 import org.matrix.rustcomponents.sdk.EventOrTransactionId
@@ -445,7 +446,8 @@ class MatrixClientManager(
             val saved = sessionStore.loadSession() ?: return@withContext false
             var builtClient: Client? = null
             try {
-                val c = buildClient(saved.homeserverUrl, discover = false)
+                val passphrase = resolveStorePassphraseForExistingSession()
+                val c = buildClient(saved.homeserverUrl, discover = false, storePassphrase = passphrase)
                 builtClient = c
                 c.restoreSession(saved)
                 attachClient(c)
@@ -472,7 +474,8 @@ class MatrixClientManager(
                 // Un nuovo login crea una nuova sessione/device: rimuovi eventuali residui
                 // dello store SQLite precedente che farebbero fallire builtClient.login().
                 discardPreviousSession()
-                val builtClient = buildClient(server)
+                val passphrase = sessionStore.rotateStorePassphrase()
+                val builtClient = buildClient(server, storePassphrase = passphrase)
                 try {
                     builtClient.login(
                         username = username.trim(),
@@ -551,7 +554,8 @@ class MatrixClientManager(
 
                 releaseSession()
                 discardPreviousSession()
-                val builtClient = buildClient(server, discover = false)
+                val passphrase = sessionStore.rotateStorePassphrase()
+                val builtClient = buildClient(server, discover = false, storePassphrase = passphrase)
                 try {
                     val session = Session(
                         accessToken = accessToken,
@@ -588,7 +592,8 @@ class MatrixClientManager(
                 contactNameResolver.clearCache()
                 val saved = sessionStore.loadSession()
                     ?: error("Nessuna sessione salvata")
-                val builtClient = buildClient(saved.homeserverUrl, discover = false)
+                val passphrase = resolveStorePassphraseForExistingSession()
+                val builtClient = buildClient(saved.homeserverUrl, discover = false, storePassphrase = passphrase)
                 try {
                     builtClient.restoreSession(saved)
                 } catch (err: Throwable) {
@@ -764,16 +769,43 @@ class MatrixClientManager(
         File(context.cacheDir, "matrix_cache").deleteRecursively()
     }
 
+    private suspend fun resolveStorePassphraseForExistingSession(): String? {
+        sessionStore.loadStorePassphrase()?.let { return it }
+        val dataDir = File(context.filesDir, "matrix_data")
+        val hasLegacyUnencryptedStore = dataDir.isDirectory && (dataDir.listFiles()?.isNotEmpty() == true)
+        return if (hasLegacyUnencryptedStore) {
+            null
+        } else {
+            sessionStore.getOrCreateStorePassphrase()
+        }
+    }
+
     /**
      * Al login accetta sia un nome server (example.com, risolto via .well-known) sia un URL completo.
      * Al ripristino usa l'URL salvato senza scoperta, così funziona anche offline.
      */
-    private suspend fun buildClient(serverNameOrUrl: String, discover: Boolean = true): Client {
+    private suspend fun buildClient(
+        serverNameOrUrl: String,
+        discover: Boolean = true,
+        storePassphrase: String? = null,
+    ): Client {
         val dataDir = File(context.filesDir, "matrix_data").apply { mkdirs() }
         val cacheDir = File(context.cacheDir, "matrix_cache").apply { mkdirs() }
         val builder = ClientBuilder()
-        return (if (discover) builder.serverNameOrHomeserverUrl(serverNameOrUrl) else builder.homeserverUrl(serverNameOrUrl))
-            .sessionPaths(dataDir.absolutePath, cacheDir.absolutePath)
+        val configured = if (discover) {
+            builder.serverNameOrHomeserverUrl(serverNameOrUrl)
+        } else {
+            builder.homeserverUrl(serverNameOrUrl)
+        }
+        val withStore = if (storePassphrase != null) {
+            configured.sqliteStore(
+                SqliteStoreBuilder(dataDir.absolutePath, cacheDir.absolutePath)
+                    .passphrase(storePassphrase),
+            )
+        } else {
+            configured.sessionPaths(dataDir.absolutePath, cacheDir.absolutePath)
+        }
+        return withStore
             .slidingSyncVersionBuilder(SlidingSyncVersionBuilder.DISCOVER)
             .autoEnableCrossSigning(true)
             .autoEnableBackups(true)
