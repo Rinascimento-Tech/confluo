@@ -2,6 +2,7 @@ package it.farnararo.confluo.data
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -234,15 +235,23 @@ class SessionStore(private val context: Context) {
         )
     }
 
+    suspend fun clearCredentials() {
+        context.dataStore.edit { prefs -> prefs.removeCredentials() }
+    }
+
+    private fun MutablePreferences.removeCredentials() {
+        remove(KEY_ACCESS_TOKEN)
+        remove(KEY_REFRESH_TOKEN)
+        remove(KEY_USER_ID)
+        remove(KEY_DEVICE_ID)
+        remove(KEY_HOMESERVER_URL)
+        remove(KEY_OAUTH_DATA)
+        remove(KEY_SLIDING_SYNC_VERSION)
+    }
+
     suspend fun clearSession() {
         context.dataStore.edit { prefs ->
-            prefs.remove(KEY_ACCESS_TOKEN)
-            prefs.remove(KEY_REFRESH_TOKEN)
-            prefs.remove(KEY_USER_ID)
-            prefs.remove(KEY_DEVICE_ID)
-            prefs.remove(KEY_HOMESERVER_URL)
-            prefs.remove(KEY_OAUTH_DATA)
-            prefs.remove(KEY_SLIDING_SYNC_VERSION)
+            prefs.removeCredentials()
             prefs.remove(KEY_DISCONNECTED_BRIDGES)
             prefs.remove(KEY_MERGED_CHATS_JSON)
             prefs.remove(KEY_ONBOARDING_COMPLETED)
