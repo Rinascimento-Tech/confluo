@@ -172,6 +172,14 @@ public protocol MatrixSessionProtocol: Sendable {
         replyToSender: String?,
         replyToBody: String?
     ) async throws -> String
+    func sendText(
+        roomId: String,
+        body: String,
+        replyToEventId: String?,
+        replyToSender: String?,
+        replyToBody: String?,
+        mentions: [MentionCandidate]
+    ) async throws -> String
     func editMessage(roomId: String, targetEventId: String, newBody: String) async throws -> String
     func redactEvent(roomId: String, eventId: String, reason: String?) async throws
     func sendReaction(roomId: String, targetEventId: String, emoji: String) async throws -> String
@@ -210,4 +218,20 @@ public extension MatrixSessionProtocol {
     func leaveRoom(roomId: String) async throws {}
     func forgetRoom(roomId: String) async throws {}
     func userExists(userId: String) async -> Bool? { nil }
+    func sendText(
+        roomId: String,
+        body: String,
+        replyToEventId: String?,
+        replyToSender: String?,
+        replyToBody: String?,
+        mentions: [MentionCandidate]
+    ) async throws -> String {
+        try await sendText(
+            roomId: roomId,
+            body: body,
+            replyToEventId: replyToEventId,
+            replyToSender: replyToSender,
+            replyToBody: replyToBody
+        )
+    }
 }

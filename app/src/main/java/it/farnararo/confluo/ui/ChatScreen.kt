@@ -113,6 +113,8 @@ import androidx.core.content.ContextCompat
 import it.farnararo.confluo.data.AttachmentDownloadState
 import it.farnararo.confluo.data.AttachmentDownloader
 import it.farnararo.confluo.data.AttachmentPolicy
+import it.farnararo.confluo.data.MentionCandidate
+import it.farnararo.confluo.data.MentionPolicy
 import it.farnararo.confluo.model.BridgeNetwork
 import it.farnararo.confluo.model.ChatMessage
 import it.farnararo.confluo.model.ChatRoomSummary
@@ -854,6 +856,47 @@ fun ChatScreen(
                                 contentDescription = "Annulla",
                                 tint = ConfluoTextSecondary,
                                 modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+                val mentionCandidates = remember(messages) {
+                    messages.asSequence()
+                        .filter { !it.isOwn && it.senderId.isNotBlank() && it.senderName.isNotBlank() }
+                        .map { MentionCandidate(userId = it.senderId, displayName = it.senderName) }
+                        .distinctBy { it.userId }
+                        .toList()
+                }
+                val activeMentionQuery = remember(draft) { MentionPolicy.extractActiveQuery(draft) }
+                val mentionSuggestions = remember(mentionCandidates, activeMentionQuery) {
+                    if (activeMentionQuery == null) {
+                        emptyList()
+                    } else {
+                        MentionPolicy.filterCandidates(mentionCandidates, activeMentionQuery.query)
+                    }
+                }
+                if (activeMentionQuery != null && mentionSuggestions.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        mentionSuggestions.forEach { candidate ->
+                            SuggestionChip(
+                                onClick = {
+                                    val (updated, _) = MentionPolicy.applySelection(draft, activeMentionQuery, candidate)
+                                    draft = updated
+                                },
+                                label = {
+                                    Text(
+                                        text = "@${candidate.displayName}",
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
                             )
                         }
                     }

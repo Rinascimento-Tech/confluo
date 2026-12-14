@@ -202,6 +202,24 @@ public actor MatrixHTTPClient: MatrixSessionProtocol {
         replyToSender: String?,
         replyToBody: String?
     ) async throws -> String {
+        try await sendText(
+            roomId: roomId,
+            body: body,
+            replyToEventId: replyToEventId,
+            replyToSender: replyToSender,
+            replyToBody: replyToBody,
+            mentions: []
+        )
+    }
+
+    public func sendText(
+        roomId: String,
+        body: String,
+        replyToEventId: String?,
+        replyToSender: String?,
+        replyToBody: String?,
+        mentions: [MentionCandidate]
+    ) async throws -> String {
         let (base, _) = try requireSession()
         let txnId = UUID().uuidString
         let encodedRoom = encodePathSegment(roomId)
@@ -215,6 +233,15 @@ public actor MatrixHTTPClient: MatrixSessionProtocol {
             "msgtype": "m.text",
             "body": body,
         ]
+
+        let mentionPayload = MentionPolicy.buildOutgoingPayload(body: body, selectedMentions: mentions)
+        if let html = mentionPayload.formattedHtml, !mentionPayload.mentionedUserIds.isEmpty {
+            content["format"] = "org.matrix.custom.html"
+            content["formatted_body"] = html
+            content["m.mentions"] = [
+                "user_ids": mentionPayload.mentionedUserIds,
+            ]
+        }
 
         if let replyToEventId, !replyToEventId.isEmpty {
             let quoted = Self.buildReplyFallback(sender: replyToSender ?? "", body: replyToBody ?? "", reply: body)

@@ -1058,13 +1058,18 @@ public final class ConfluoStore {
         list.append(optimistic)
         messagesByRoom[roomId] = list
 
+        let mentionCandidates: [MentionCandidate] = (messagesByRoom[roomId] ?? [])
+            .filter { !$0.isOwn && !$0.senderId.isEmpty && !$0.senderName.isEmpty }
+            .map { MentionCandidate(userId: $0.senderId, displayName: $0.senderName) }
+
         do {
             let eventId = try await client.sendText(
                 roomId: roomId,
                 body: text,
                 replyToEventId: replyTarget?.eventId,
                 replyToSender: replyTarget?.senderName,
-                replyToBody: replyTarget?.body
+                replyToBody: replyTarget?.body,
+                mentions: mentionCandidates
             )
             if var updated = messagesByRoom[roomId],
                let idx = updated.firstIndex(where: { $0.id == localId }) {

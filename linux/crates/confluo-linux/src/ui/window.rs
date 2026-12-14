@@ -2530,10 +2530,24 @@ impl MainWindow {
         }
         buffer.set_text("");
 
-        let (creds, room_id, mode) = {
+        let (creds, room_id, mode, mention_candidates) = {
             let mut data = self.ctx.data.lock().unwrap();
             let mode = std::mem::replace(&mut data.composer_mode, ComposerMode::Normal);
-            (data.credentials.clone(), data.selected_room_id.clone(), mode)
+            let rid = data.selected_room_id.clone();
+            let candidates = rid
+                .as_deref()
+                .and_then(|id| data.timelines.get(id))
+                .map(|msgs| {
+                    msgs.iter()
+                        .filter(|m| !m.is_own && !m.sender_id.is_empty() && !m.sender_name.is_empty())
+                        .map(|m| confluo_core::mentions::MentionCandidate {
+                            user_id: m.sender_id.clone(),
+                            display_name: m.sender_name.clone(),
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            (data.credentials.clone(), rid, mode, candidates)
         };
         self.context_banner.set_visible(false);
 
@@ -2543,10 +2557,22 @@ impl MainWindow {
         let ctx_bg = self.ctx.clone();
         self.ctx.runtime.spawn(async move {
             let res = match mode {
-                ComposerMode::Normal => ctx_bg.matrix.send_text(&creds, &room_id, &trimmed).await,
+                ComposerMode::Normal => {
+                    ctx_bg
+                        .matrix
+                        .send_text_with_mentions(&creds, &room_id, &trimmed, None, &mention_candidates)
+                        .await
+                }
                 ComposerMode::Reply { event_id, .. } => {
-                    ctx_bg.matrix
-                        .send_reply(&creds, &room_id, &event_id, &trimmed)
+                    ctx_bg
+                        .matrix
+                        .send_text_with_mentions(
+                            &creds,
+                            &room_id,
+                            &trimmed,
+                            Some(&event_id),
+                            &mention_candidates,
+                        )
                         .await
                 }
                 ComposerMode::Edit { event_id, .. } => {

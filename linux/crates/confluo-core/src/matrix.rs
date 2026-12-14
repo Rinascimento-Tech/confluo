@@ -256,6 +256,41 @@ impl MatrixHttpClient {
         Self { client }
     }
 
+    pub async fn send_text_with_mentions(
+        &self,
+        creds: &SessionCredentials,
+        room_id: &str,
+        body: &str,
+        reply_to_event_id: Option<&str>,
+        mentions: &[crate::mentions::MentionCandidate],
+    ) -> Result<String, MatrixError> {
+        let base = normalize_homeserver_url(&creds.homeserver)?;
+        let txn_id = Uuid::new_v4().to_string();
+        let url = format!(
+            "{base}/_matrix/client/v3/rooms/{}/send/m.room.message/{txn_id}",
+            encode_segment(room_id)
+        );
+        let mut content = build_text_content_with_mentions(body, mentions);
+        if let Some(reply_id) = reply_to_event_id {
+            if let Some(obj) = content.as_object_mut() {
+                obj.insert(
+                    "m.relates_to".to_string(),
+                    json!({
+                        "m.in_reply_to": { "event_id": reply_id }
+                    }),
+                );
+            }
+        }
+        let data = self
+            .send_json_with_rate_limit_retry(reqwest::Method::PUT, &url, creds, &content)
+            .await?;
+        Ok(data
+            .get("event_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string())
+    }
+
     fn auth_header(creds: &SessionCredentials) -> String {
         format!("Bearer {}", creds.access_token)
     }
@@ -340,6 +375,27 @@ fn encode_segment(s: &str) -> String {
 }
 
 fn build_text_content(body: &str) -> Value {
+    build_text_content_with_mentions(body, &[])
+}
+
+fn build_text_content_with_mentions(
+    body: &str,
+    mentions: &[crate::mentions::MentionCandidate],
+) -> Value {
+    let mention_payload = crate::mentions::build_outgoing_payload(body, mentions);
+    if let Some(html) = mention_payload.formatted_html {
+        if !mention_payload.mentioned_user_ids.is_empty() {
+            return json!({
+                "msgtype": "m.text",
+                "body": body,
+                "format": "org.matrix.custom.html",
+                "formatted_body": html,
+                "m.mentions": {
+                    "user_ids": mention_payload.mentioned_user_ids,
+                }
+            });
+        }
+    }
     if body.contains("**") || body.contains('`') || body.contains('*') {
         let html = simple_markdown_to_html(body);
         json!({

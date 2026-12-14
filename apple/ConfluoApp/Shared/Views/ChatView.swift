@@ -358,6 +358,47 @@ public struct ChatView: View {
                 }
             }
 
+            if let activeQuery = MentionPolicy.extractActiveQuery(in: draftText) {
+                let candidates = (store.messagesByRoom[room.id] ?? [])
+                    .filter { !$0.isOwn && !$0.senderId.isEmpty && !$0.senderName.isEmpty }
+                    .map { MentionCandidate(userId: $0.senderId, displayName: $0.senderName) }
+                let suggestions = MentionPolicy.filterCandidates(
+                    candidates,
+                    query: activeQuery.query,
+                    selfUserId: store.credentials?.userId
+                )
+                if !suggestions.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(suggestions) { candidate in
+                                Button {
+                                    draftText = MentionPolicy.applySelection(
+                                        in: draftText,
+                                        activeQuery: activeQuery,
+                                        candidate: candidate
+                                    )
+                                } label: {
+                                    Text("@\(candidate.displayName)")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(ConfluoColors.textPrimary)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(
+                                            Capsule(style: .continuous)
+                                                .fill(ConfluoColors.surfaceElevated)
+                                                .overlay(
+                                                    Capsule(style: .continuous)
+                                                        .strokeBorder(ConfluoColors.divider, lineWidth: 1)
+                                                )
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+
             HStack(alignment: .bottom, spacing: 10) {
                 Button {
                     showFileImporter = true

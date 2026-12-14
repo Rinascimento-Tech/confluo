@@ -12,6 +12,7 @@ import it.farnararo.confluo.data.AppLockSettings
 import it.farnararo.confluo.data.AppLockTimeout
 import it.farnararo.confluo.data.IncognitoPolicy
 import it.farnararo.confluo.data.IncognitoSettings
+import it.farnararo.confluo.data.MentionCandidate
 import it.farnararo.confluo.data.PushSettings
 import it.farnararo.confluo.data.SttClient
 import it.farnararo.confluo.data.SttSettings
@@ -975,10 +976,17 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
         }
         val replyId = if (replyMsg?.roomId == targetRoomId) replyMsg.eventId else null
         val activeRootId = _activeRoomId.value
+        val mentionCandidates = _rawMessages.value
+            .asSequence()
+            .filter { !it.isOwn && it.senderId.isNotBlank() && it.senderName.isNotBlank() }
+            .filter { it.roomId.isBlank() || it.roomId == targetRoomId }
+            .map { MentionCandidate(userId = it.senderId, displayName = it.senderName) }
+            .distinctBy { it.userId }
+            .toList()
         _replyingTo.value = null
         viewModelScope.launch {
             manager.sendTyping(targetRoomId, false)
-            val result = runCatching { manager.sendText(timeline, trimmed, replyId) }
+            val result = runCatching { manager.sendText(timeline, trimmed, replyId, mentionCandidates) }
             if (result.isSuccess) {
                 sessionStore.saveRoomDraft(targetRoomId, null)
                 if (activeRootId != null && activeRootId != targetRoomId) {

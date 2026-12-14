@@ -1,3 +1,4 @@
+using Confluo.Core.Mentions;
 using Confluo.Core.Models;
 
 namespace Confluo.Core.Matrix;
@@ -52,6 +53,16 @@ public interface IMatrixClient : IDisposable
         string? replyToSender = null,
         string? replyToBody = null,
         CancellationToken cancellationToken = default);
+
+    Task<string> SendTextMessageWithMentionsAsync(
+        string roomId,
+        string body,
+        IReadOnlyList<MentionCandidate>? mentions,
+        string? replyToEventId = null,
+        string? replyToSender = null,
+        string? replyToBody = null,
+        CancellationToken cancellationToken = default) =>
+        SendTextMessageAsync(roomId, body, replyToEventId, replyToSender, replyToBody, cancellationToken);
 
     Task<string> EditMessageAsync(
         string roomId,
