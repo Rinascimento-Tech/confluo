@@ -302,8 +302,12 @@ public static class BridgeNetworkDetector
         Dictionary<BridgeNetwork, List<HashSet<string>>> dmGhostsByNetwork)
     {
         var result = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var roomGhostSets in dmGhostsByNetwork.Values)
+        foreach (var (network, roomGhostSets) in dmGhostsByNetwork)
         {
+            if (network == BridgeNetwork.Email)
+            {
+                continue;
+            }
             var distinctSets = new List<HashSet<string>>();
             foreach (var set in roomGhostSets)
             {

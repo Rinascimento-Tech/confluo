@@ -6,9 +6,9 @@ namespace Confluo.Core.Tests;
 public sealed class BridgeNetworkDetectorTests
 {
     [Fact]
-    public void Catalog_HasAll29Networks()
+    public void Catalog_HasAll30Networks()
     {
-        Assert.Equal(29, BridgeNetworkCatalog.All.Count);
+        Assert.Equal(30, BridgeNetworkCatalog.All.Count);
         Assert.Equal(Enum.GetValues<BridgeNetwork>().Length, BridgeNetworkCatalog.All.Count);
     }
 

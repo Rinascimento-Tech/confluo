@@ -720,6 +720,80 @@ public sealed partial class BridgesView : UserControl
                     altBtn.Click += async (_, _) => await _viewModel.SendSourceWizardCommandAsync("login");
                     _wizardBody.Children.Add(altBtn);
                 }
+                else if (state.Network == BridgeNetwork.Email)
+                {
+                    var emailBox = new TextBox
+                    {
+                        Header = "Indirizzo email",
+                        PlaceholderText = "nome@dominio.it",
+                    };
+                    var passBox = new PasswordBox
+                    {
+                        Header = "Password o App Password",
+                        PlaceholderText = "Password",
+                    };
+                    var imapBox = new TextBox
+                    {
+                        Header = "Host IMAP (opzionale)",
+                        PlaceholderText = "imap.gmail.com",
+                    };
+                    var smtpBox = new TextBox
+                    {
+                        Header = "Host SMTP (opzionale)",
+                        PlaceholderText = "smtp.gmail.com",
+                    };
+                    var portCombo = new ComboBox
+                    {
+                        Header = "Porta SMTP (opzionale)",
+                        HorizontalAlignment = HorizontalAlignment.Stretch,
+                    };
+                    portCombo.Items.Add("Automatica");
+                    portCombo.Items.Add("465 (SSL)");
+                    portCombo.Items.Add("587 (STARTTLS)");
+                    portCombo.SelectedIndex = 0;
+
+                    var advExpander = new Expander
+                    {
+                        Header = "Impostazioni server IMAP/SMTP (opzionali)",
+                        HorizontalAlignment = HorizontalAlignment.Stretch,
+                        HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                        Content = new StackPanel
+                        {
+                            Spacing = 8,
+                            Children = { imapBox, smtpBox, portCombo },
+                        },
+                    };
+
+                    var connectBtn = MakePrimaryButton("Collega Email");
+                    connectBtn.IsEnabled = false;
+
+                    void UpdateValidity() =>
+                        connectBtn.IsEnabled = EmailLoginHelper.IsInputValid(emailBox.Text, passBox.Password);
+
+                    emailBox.TextChanged += (_, _) => UpdateValidity();
+                    passBox.PasswordChanged += (_, _) => UpdateValidity();
+                    connectBtn.Click += async (_, _) =>
+                    {
+                        int? port = portCombo.SelectedIndex switch
+                        {
+                            1 => 465,
+                            2 => 587,
+                            _ => null,
+                        };
+                        var cmd = EmailLoginHelper.BuildLoginCommand(
+                            emailBox.Text,
+                            passBox.Password,
+                            imapBox.Text,
+                            smtpBox.Text,
+                            port);
+                        await _viewModel.SendSourceWizardCommandAsync(cmd);
+                    };
+
+                    _wizardBody.Children.Add(emailBox);
+                    _wizardBody.Children.Add(passBox);
+                    _wizardBody.Children.Add(advExpander);
+                    _wizardBody.Children.Add(connectBtn);
+                }
                 else
                 {
                     var startBtn = MakePrimaryButton($"Collega {displayName}");

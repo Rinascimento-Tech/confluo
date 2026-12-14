@@ -278,7 +278,7 @@ public struct ChatView: View {
                     ForEach(messages) { message in
                         MessageBubbleRow(
                             message: message,
-                            showSenderName: !room.isDirect && !message.isOwn,
+                            showSenderName: (!room.isDirect || room.network == .email) && !message.isOwn,
                             quickReactions: quickReactions,
                             onReply: {
                                 store.editingMessage = nil

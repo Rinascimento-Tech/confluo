@@ -104,7 +104,7 @@ public static class BackendSetupRunner
         BridgeNetwork.GoogleMessages => "gmessages",
         BridgeNetwork.Slack => "slack",
         BridgeNetwork.Subito or BridgeNetwork.Vinted or BridgeNetwork.Ebay
-            or BridgeNetwork.Wallapop or BridgeNetwork.Airbnb => "custom",
+            or BridgeNetwork.Wallapop or BridgeNetwork.Airbnb or BridgeNetwork.Email => "custom",
         BridgeNetwork.Claude or BridgeNetwork.ChatGpt
             or BridgeNetwork.Grok or BridgeNetwork.Muse => "ai",
         _ => null,

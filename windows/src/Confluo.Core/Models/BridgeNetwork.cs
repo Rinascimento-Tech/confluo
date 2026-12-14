@@ -51,6 +51,7 @@ public enum BridgeNetwork
     Ebay,
     Airbnb,
     Wallapop,
+    Email,
     Claude,
     ChatGpt,
     Grok,
@@ -271,6 +272,14 @@ public static class BridgeNetworkCatalog
             new[] { "wallapopbot" },
             new[] { "@wallapop_", "wallapopbot", "wallapop" },
             "https://it.wallapop.com/login"),
+        new(
+            BridgeNetwork.Email,
+            "Email",
+            "@",
+            "#1A73E8",
+            BridgeCategory.Messaging,
+            new[] { "emailbot" },
+            new[] { "@email_", "emailbot" }),
         new(
             BridgeNetwork.Claude,
             "Claude Duet",

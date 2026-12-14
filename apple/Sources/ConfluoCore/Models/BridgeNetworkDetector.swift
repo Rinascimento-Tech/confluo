@@ -218,7 +218,8 @@ public enum BridgeNetworkDetector {
         _ dmGhostsByNetwork: [BridgeNetwork: [Set<String>]]
     ) -> Set<String> {
         var result: Set<String> = []
-        for roomGhostSets in dmGhostsByNetwork.values {
+        for (network, roomGhostSets) in dmGhostsByNetwork {
+            if network == .email { continue }
             var distinctSets: [Set<String>] = []
             for set in roomGhostSets where !set.isEmpty && !distinctSets.contains(set) {
                 distinctSets.append(set)

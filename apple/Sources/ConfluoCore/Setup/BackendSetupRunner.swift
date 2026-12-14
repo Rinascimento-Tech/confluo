@@ -103,7 +103,7 @@ public enum BackendSetupRunner {
         case .linkedin: return "linkedin"
         case .googleMessages: return "gmessages"
         case .slack: return "slack"
-        case .subito, .vinted, .ebay, .wallapop, .airbnb: return "custom"
+        case .subito, .vinted, .ebay, .wallapop, .airbnb, .email: return "custom"
         case .claude, .chatgpt, .grok, .muse: return "ai"
         default: return nil
         }

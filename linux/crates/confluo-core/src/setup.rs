@@ -379,7 +379,8 @@ pub fn docker_profile_for(network: BridgeNetwork) -> Option<&'static str> {
         | BridgeNetwork::Vinted
         | BridgeNetwork::Ebay
         | BridgeNetwork::Wallapop
-        | BridgeNetwork::Airbnb => Some("custom"),
+        | BridgeNetwork::Airbnb
+        | BridgeNetwork::Email => Some("custom"),
         BridgeNetwork::Claude
         | BridgeNetwork::ChatGpt
         | BridgeNetwork::Grok

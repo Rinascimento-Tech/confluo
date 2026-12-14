@@ -2,9 +2,9 @@ import XCTest
 @testable import ConfluoCore
 
 final class BridgeNetworkDetectorTests: XCTestCase {
-    func testAllTwentyNineNetworksArePresent() {
-        XCTAssertEqual(BridgeNetwork.allCases.count, 29)
-        XCTAssertEqual(BridgeNetwork.filterableNetworks.count, 29)
+    func testAllThirtyNetworksArePresent() {
+        XCTAssertEqual(BridgeNetwork.allCases.count, 30)
+        XCTAssertEqual(BridgeNetwork.filterableNetworks.count, 30)
     }
 
     func testDetectNetworkFromGhostUserIds() {

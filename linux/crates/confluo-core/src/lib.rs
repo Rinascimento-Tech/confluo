@@ -1,5 +1,6 @@
 pub mod attachments;
 pub mod detector;
+pub mod email_login;
 pub mod matrix;
 pub mod mentions;
 pub mod models;

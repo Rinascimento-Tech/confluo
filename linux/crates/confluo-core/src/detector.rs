@@ -288,7 +288,10 @@ impl BridgeNetworkDetector {
         dm_ghosts_by_network: &HashMap<BridgeNetwork, Vec<BTreeSet<String>>>,
     ) -> HashSet<String> {
         let mut result = HashSet::new();
-        for room_ghost_sets in dm_ghosts_by_network.values() {
+        for (network, room_ghost_sets) in dm_ghosts_by_network {
+            if *network == BridgeNetwork::Email {
+                continue;
+            }
             let mut distinct_sets: Vec<&BTreeSet<String>> = Vec::new();
             for set in room_ghost_sets {
                 if !set.is_empty() && !distinct_sets.iter().any(|existing| *existing == set) {
@@ -518,6 +521,46 @@ mod tests {
             "@vinted_12345:hs",
             Some("Mario"),
             "hs"
+        ));
+    }
+
+    #[test]
+    fn excludes_email_rooms_from_own_bridge_ghost_detection() {
+        let mut by_net = HashMap::new();
+        by_net.insert(
+            BridgeNetwork::Email,
+            vec![
+                BTreeSet::from(["@email_alice:example.com".to_string()]),
+                BTreeSet::from([
+                    "@email_alice:example.com".to_string(),
+                    "@email_bob:example.com".to_string(),
+                ]),
+                BTreeSet::from([
+                    "@email_alice:example.com".to_string(),
+                    "@email_carol:example.com".to_string(),
+                ]),
+            ],
+        );
+        let own = BridgeNetworkDetector::find_own_bridge_ghost_ids(&by_net);
+        assert!(own.is_empty());
+        assert_eq!(
+            BridgeNetworkDetector::detect_network(
+                Some(""),
+                None,
+                None,
+                &["@email_alice:example.com".to_string()]
+            ),
+            BridgeNetwork::Email
+        );
+        assert!(BridgeNetworkDetector::is_bridge_bot_room(
+            None,
+            &[
+                "@me:example.com".to_string(),
+                "@emailbot:example.com".to_string()
+            ],
+            None,
+            true,
+            Some(2),
         ));
     }
 }
