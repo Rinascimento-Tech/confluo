@@ -307,6 +307,13 @@ public struct ChatView: View {
                                     filename: filename,
                                     mimeType: mimeType
                                 )
+                            },
+                            onSaveMedia: { mxcUrl, filename, mimeType in
+                                try await store.saveMediaToDownloads(
+                                    mxcUrl: mxcUrl,
+                                    filename: filename,
+                                    mimeType: mimeType
+                                )
                             }
                         )
                         .id(message.id)
@@ -648,6 +655,7 @@ private struct MessageBubbleRow: View {
     let autoTranscribeAudio: Bool
     let onTranscribe: () -> Void
     let onDownloadMedia: (String, String?, String?) async throws -> URL
+    let onSaveMedia: (String, String?, String?) async throws -> URL
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 8) {
@@ -805,7 +813,8 @@ private struct MessageBubbleRow: View {
                         message: message,
                         mediaUrl: mediaUrl,
                         metaColor: metaColor,
-                        onDownloadMedia: onDownloadMedia
+                        onDownloadMedia: onDownloadMedia,
+                        onSaveMedia: onSaveMedia
                     )
                 } else {
                     HStack(spacing: 8) {
@@ -944,9 +953,12 @@ private struct MediaAttachmentBubbleView: View {
     let mediaUrl: String
     let metaColor: Color
     let onDownloadMedia: (String, String?, String?) async throws -> URL
+    let onSaveMedia: (String, String?, String?) async throws -> URL
 
     @State private var localURL: URL?
     @State private var isLoading: Bool = false
+    @State private var isSaving: Bool = false
+    @State private var savedURL: URL?
     @State private var loadError: String?
     @State private var player: AVPlayer?
     @State private var isPlayingAudio: Bool = false
@@ -983,6 +995,31 @@ private struct MediaAttachmentBubbleView: View {
                 Text(loadError)
                     .font(.caption2)
                     .foregroundStyle(ConfluoColors.error)
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    Task { await saveAttachment() }
+                } label: {
+                    Label(
+                        isSaving ? "Salvataggio..." : (savedURL != nil ? "Salvato in Download" : "Salva"),
+                        systemImage: savedURL != nil ? "checkmark.circle.fill" : "arrow.down.circle"
+                    )
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(metaColor)
+                }
+                .buttonStyle(.plain)
+                .disabled(isSaving || isLoading)
+
+                #if os(iOS)
+                if let shareURL = savedURL ?? localURL {
+                    ShareLink(item: shareURL) {
+                        Label("Condividi", systemImage: "square.and.arrow.up")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(metaColor)
+                    }
+                }
+                #endif
             }
         }
         .onDisappear {
@@ -1237,6 +1274,19 @@ private struct MediaAttachmentBubbleView: View {
             }
         } catch {
             loadError = "Errore download: \(error.localizedDescription)"
+        }
+    }
+
+    @MainActor
+    private func saveAttachment() async {
+        isSaving = true
+        loadError = nil
+        defer { isSaving = false }
+        do {
+            let dest = try await onSaveMedia(mediaUrl, message.filename, message.mimeType)
+            savedURL = dest
+        } catch {
+            loadError = "Errore salvataggio: \(error.localizedDescription)"
         }
     }
 }

@@ -643,17 +643,30 @@
                                                 </Border>
 
                                                 <!-- Media Action Pill (Image / Video / Audio / File) -->
-                                                <Button
-                                                    Visibility="{Binding HasMedia, Converter={StaticResource BoolToVisibilityConverter}}"
-                                                    Content="{x:Bind MediaActionLabel}"
-                                                    Click="MessageMediaOpen_Click"
-                                                    HorizontalAlignment="Left"
-                                                    Padding="10,6"
-                                                    CornerRadius="8"
-                                                    FontSize="12.5"
-                                                    FontWeight="SemiBold"
-                                                    Background="#26000000"
-                                                    Foreground="{ThemeResource ConfluoTextPrimaryBrush}" />
+                                                <StackPanel
+                                                    Orientation="Horizontal"
+                                                    Spacing="6"
+                                                    Visibility="{Binding HasMedia, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                    <Button
+                                                        Content="{x:Bind MediaActionLabel}"
+                                                        Click="MessageMediaOpen_Click"
+                                                        HorizontalAlignment="Left"
+                                                        Padding="10,6"
+                                                        CornerRadius="8"
+                                                        FontSize="12.5"
+                                                        FontWeight="SemiBold"
+                                                        Background="#26000000"
+                                                        Foreground="{ThemeResource ConfluoTextPrimaryBrush}" />
+                                                    <Button
+                                                        Content="Salva"
+                                                        Click="MessageMediaSave_Click"
+                                                        ToolTipService.ToolTip="Salva in Download"
+                                                        Padding="8,6"
+                                                        CornerRadius="8"
+                                                        FontSize="12"
+                                                        Background="#20000000"
+                                                        Foreground="{ThemeResource ConfluoTextPrimaryBrush}" />
+                                                </StackPanel>
 
                                                 <!-- Body -->
                                                 <TextBlock
