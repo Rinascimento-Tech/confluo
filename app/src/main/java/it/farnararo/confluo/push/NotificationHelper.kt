@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.core.app.NotificationCompat
@@ -119,7 +120,7 @@ object NotificationHelper {
     private suspend fun applyPerRoomNotificationPlan(app: ConfluoApp, plan: PerRoomNotificationPlan) {
         val manager = NotificationManagerCompat.from(app)
         for (roomId in plan.cancelRoomIds) {
-            manager.cancel(roomNotificationId(roomId))
+            manager.cancel(roomId, ROOM_NOTIFICATION_ID_BASE)
         }
         if (plan.postRooms.isEmpty() && plan.summary == SummaryNotificationAction.NoOp) {
             return
@@ -154,7 +155,6 @@ object NotificationHelper {
     ) {
         if (!hasNotificationPermission(context)) return
 
-        val notificationId = roomNotificationId(room.id)
         val unread = effectiveUnread(room)
         val title = "${room.network.displayName} • ${room.displayName}"
         val body = room.lastMessage.ifBlank { "Nuovo messaggio" }
@@ -164,7 +164,7 @@ object NotificationHelper {
             unreadCount = unread,
             appLockEnabled = appLockEnabled,
         )
-        val pendingIntent = buildRoomPendingIntent(context, notificationId, room.id)
+        val pendingIntent = buildRoomPendingIntent(context, ROOM_NOTIFICATION_ID_BASE, room.id)
         val publicNotification = buildPublicNotification(context, content.publicTitle, content.publicBody)
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
@@ -199,7 +199,7 @@ object NotificationHelper {
         if (unread > 0) {
             builder.setNumber(unread)
         }
-        NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+        NotificationManagerCompat.from(context).notify(room.id, ROOM_NOTIFICATION_ID_BASE, builder.build())
     }
 
     private fun showGroupSummaryNotification(
@@ -269,6 +269,7 @@ object NotificationHelper {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             if (!roomId.isNullOrBlank()) {
+                data = Uri.parse("confluo://room/${Uri.encode(roomId)}")
                 putExtra(EXTRA_ROOM_ID, roomId)
             }
         }
@@ -305,8 +306,8 @@ object NotificationHelper {
             ?: return emptySet()
         return runCatching {
             manager.activeNotifications
-                .filter { it.id >= ROOM_NOTIFICATION_ID_BASE }
-                .mapNotNull { it.notification.extras?.getString(EXTRA_ROOM_ID)?.takeIf(String::isNotBlank) }
+                .filter { it.id == ROOM_NOTIFICATION_ID_BASE }
+                .mapNotNull { it.tag?.takeIf(String::isNotBlank) }
                 .toSet()
         }.getOrDefault(emptySet())
     }
@@ -343,6 +344,7 @@ object NotificationHelper {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             if (!roomId.isNullOrBlank()) {
+                data = Uri.parse("confluo://room/${Uri.encode(roomId)}")
                 putExtra(EXTRA_ROOM_ID, roomId)
             }
         }

@@ -98,6 +98,25 @@ class PerRoomNotificationPlanTest {
     }
 
     @Test
+    fun dismissedNotificationsDoNotResurrectOrphanGroupSummary() {
+        val alice = room("!alice:hs", "Alice", unread = 1, ts = 1_000L)
+        val bob = room("!bob:hs", "Bob", unread = 2, ts = 2_000L)
+        val plan = resolvePerRoomNotificationPlan(
+            unreadRooms = listOf(alice, bob),
+            previous = mapOf(
+                "!alice:hs" to SeenUnreadState(1, 1_000L),
+                "!bob:hs" to SeenUnreadState(2, 2_000L),
+            ),
+            activeRoomIds = emptySet(),
+            hasActiveSummary = false,
+        )
+
+        assertTrue(plan.postRooms.isEmpty())
+        assertTrue(plan.cancelRoomIds.isEmpty())
+        assertEquals(SummaryNotificationAction.NoOp, plan.summary)
+    }
+
+    @Test
     fun roomNotificationIdsStayDisjointFromSummaryRemindersAndFailedScheduledIds() {
         val highestOtherId = 7_000 + 0x0FFF
         listOf("!a:hs", "!room-1:example.org", "!very-long-room-id-123456:matrix.org").forEach { id ->

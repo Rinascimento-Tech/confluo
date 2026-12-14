@@ -167,16 +167,20 @@ internal fun resolvePerRoomNotificationPlan(
         }
     }
 
-    val totalUnread = unreadRooms.sumOf { effectiveUnread(it) }
+    val resultingActiveRoomIds = (activeRoomIds - cancelRoomIds) + postRooms.map { it.room.id }
+    val activeUnreadRooms = unreadRooms
+        .filter { it.id in resultingActiveRoomIds }
+        .sortedByDescending { it.lastTimestampMs }
+    val activeTotalUnread = activeUnreadRooms.sumOf { effectiveUnread(it) }
     val summary = when {
-        unreadRooms.size >= 2 && (postRooms.isNotEmpty() || cancelRoomIds.isNotEmpty() || !hasActiveSummary) -> {
+        activeUnreadRooms.size >= 2 && (postRooms.isNotEmpty() || cancelRoomIds.isNotEmpty() || !hasActiveSummary) -> {
             SummaryNotificationAction.Show(
-                unreadRooms = unreadRooms.sortedByDescending { it.lastTimestampMs },
-                totalUnread = totalUnread,
+                unreadRooms = activeUnreadRooms,
+                totalUnread = activeTotalUnread,
                 silent = true,
             )
         }
-        unreadRooms.size < 2 && hasActiveSummary -> SummaryNotificationAction.Cancel
+        activeUnreadRooms.size < 2 && hasActiveSummary -> SummaryNotificationAction.Cancel
         else -> SummaryNotificationAction.NoOp
     }
 
