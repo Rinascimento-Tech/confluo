@@ -1984,17 +1984,23 @@ public sealed class ConfluoViewModel : ObservableObject, IDisposable
         }
     }
 
-    private static bool IsBotLogoutMessage(string? message)
+    internal static bool IsBotLogoutConfirmation(string? message)
     {
-        var raw = message ?? string.Empty;
-        var lower = raw.Trim().ToLowerInvariant();
+        var lower = (message ?? string.Empty).Trim().ToLowerInvariant();
         return lower.Contains("successfully logged out", StringComparison.Ordinal) ||
             lower.Contains("you have been logged out", StringComparison.Ordinal) ||
             lower.Contains("logout successful", StringComparison.Ordinal) ||
             lower == "logged out" ||
             lower.StartsWith("logged out ", StringComparison.Ordinal) ||
             lower.Contains("deleted login", StringComparison.Ordinal) ||
-            lower.Contains("removed login", StringComparison.Ordinal) ||
+            lower.Contains("removed login", StringComparison.Ordinal);
+    }
+
+    internal static bool IsBotLogoutMessage(string? message)
+    {
+        var raw = message ?? string.Empty;
+        var lower = raw.Trim().ToLowerInvariant();
+        return IsBotLogoutConfirmation(raw) ||
             lower.Contains("not logged in", StringComparison.Ordinal) ||
             lower.Contains("no logins", StringComparison.Ordinal) ||
             lower.Contains("no usable logins", StringComparison.Ordinal) ||
@@ -2003,7 +2009,7 @@ public sealed class ConfluoViewModel : ObservableObject, IDisposable
             lower.Contains("have no logins", StringComparison.Ordinal) ||
             ((lower.Contains("your logins:", StringComparison.Ordinal) ||
               lower.Contains("logout <login id>", StringComparison.Ordinal)) &&
-             SourceWizardParser.ParseBridgeLogins(raw).Count == 0);
+             SourceWizardParser.HasNoListedLogins(raw));
     }
 
     private List<BridgeNetwork> GetNetworksWithOrphanedLogoutChats()
@@ -2014,7 +2020,7 @@ public sealed class ConfluoViewModel : ObservableObject, IDisposable
             if (room.IsBridgeBotRoom &&
                 room.Network != BridgeNetwork.Matrix &&
                 room.Network.GetInfo().Category != BridgeCategory.Ai &&
-                IsBotLogoutMessage(room.LastMessage))
+                IsBotLogoutConfirmation(room.LastMessage))
             {
                 loggedOutNets.Add(room.Network);
             }

@@ -72,4 +72,61 @@ public sealed class SourceWizardTests
         Assert.Equal("+393331234567", SourceWizardParser.ComposePhoneNumber("+39", "333 123 4567"));
         Assert.Equal("+4179123", SourceWizardParser.ComposePhoneNumber("+39", "+41 79 123"));
     }
+
+    private static SourceWizardReplyAction ClassifyLogoutReply(string body, BridgeNetwork network = BridgeNetwork.WhatsApp) =>
+        SourceWizardParser.ClassifyBotMessage(
+            network,
+            new ChatMessage(
+                Id: "$lo1",
+                EventId: "$lo1",
+                SenderId: "@whatsappbot:example.com",
+                SenderName: "WhatsApp",
+                SenderAvatarUrl: null,
+                IsOwn: false,
+                TimestampMs: 1000,
+                Body: body,
+                Kind: MessageKind.Text),
+            lastCommand: "logout",
+            awaitingManagementRoom: false,
+            awaitingCancel: false);
+
+    [Fact]
+    public void ClassifiesEmptyLogoutLoginsAsLogoutSuccess()
+    {
+        var action = ClassifyLogoutReply("Usage: `!wa logout <login ID>`\n\nYour logins:");
+
+        Assert.Equal(SourceWizardReplyKind.LogoutSuccess, action.Kind);
+    }
+
+    [Fact]
+    public void DoesNotClassifyLogoutLoginsWithoutBackticksAsLogoutSuccess()
+    {
+        var action = ClassifyLogoutReply("Your logins:\n- alice (Alice) - CONNECTED");
+
+        Assert.NotEqual(SourceWizardReplyKind.LogoutSuccess, action.Kind);
+    }
+
+    [Fact]
+    public void ShowsUnparsedLogoutLoginsAsPlainPromptInsteadOfWebLogin()
+    {
+        const string body = "Your logins:\n- alice (Alice) - CONNECTED";
+
+        var action = ClassifyLogoutReply(body, BridgeNetwork.LinkedIn);
+
+        Assert.Equal(SourceWizardReplyKind.Prompt, action.Kind);
+        Assert.Equal(SourceWizardPromptKind.GenericInput, action.Prompt?.Kind);
+        Assert.Equal(body, action.Prompt?.Instruction);
+    }
+
+    [Fact]
+    public void DetectsListedLoginsWithoutBackticks()
+    {
+        Assert.True(SourceWizardParser.HasNoListedLogins("Usage: `!wa logout <login ID>`\n\nYour logins:"));
+        Assert.False(SourceWizardParser.HasNoListedLogins("Your logins:\n- alice (Alice) - CONNECTED"));
+        Assert.False(SourceWizardParser.HasNoListedLogins("Your logins:\n1. alice (Alice)"));
+        Assert.False(SourceWizardParser.HasNoListedLogins("Your logins:\n2) alice (Alice)"));
+        Assert.False(SourceWizardParser.HasNoListedLogins("Your logins:\n• alice (Alice)"));
+        Assert.False(SourceWizardParser.HasNoListedLogins("Your logins:\n+ alice (Alice)"));
+        Assert.False(SourceWizardParser.HasNoListedLogins("Your logins:\n* `393331234567` (Lorenzo)"));
+    }
 }

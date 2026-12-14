@@ -19,6 +19,13 @@ class BridgePromptParserTest {
     }
 
     @Test
+    fun `shows unparsed logout logins as plain prompt instead of web login`() {
+        val reply = "Your logins:\n- alice (Alice) - CONNECTED"
+        val prompt = BridgePromptParser.parse(BridgeNetwork.LINKEDIN, reply)
+        assertEquals(SourceWizardPrompt.GenericInput(instruction = reply, fieldLabel = "Risposta"), prompt)
+    }
+
+    @Test
     fun `parses phone number prompt`() {
         val prompt = BridgePromptParser.parse(
             BridgeNetwork.WHATSAPP,

@@ -103,4 +103,49 @@ final class SourceWizardTests: XCTestCase {
         )
         XCTAssertFalse(connected.requiresServerActivation)
     }
+
+    private func classifyLogoutReply(_ body: String, network: BridgeNetwork = .whatsapp) -> SourceWizardReplyAction {
+        let msg = ChatMessage(
+            id: "$lo1",
+            senderId: "@whatsappbot:example.com",
+            senderName: "WhatsApp",
+            isOwn: false,
+            timestampMs: 1000,
+            body: body,
+            kind: .text,
+            roomId: "!room:example.com"
+        )
+        return SourceWizardParser.classifyBotMessage(
+            network: network,
+            message: msg,
+            lastCommand: "logout",
+            awaitingManagementRoom: false,
+            awaitingCancel: false
+        )
+    }
+
+    func testClassifiesEmptyLogoutLoginsAsLogoutSuccess() {
+        XCTAssertEqual(classifyLogoutReply("Usage: `!wa logout <login ID>`\n\nYour logins:"), .logoutSuccess)
+    }
+
+    func testDoesNotClassifyLogoutLoginsWithoutBackticksAsLogoutSuccess() {
+        XCTAssertNotEqual(classifyLogoutReply("Your logins:\n- alice (Alice) - CONNECTED"), .logoutSuccess)
+    }
+
+    func testShowsUnparsedLogoutLoginsAsPlainPromptInsteadOfWebLogin() {
+        let body = "Your logins:\n- alice (Alice) - CONNECTED"
+        XCTAssertEqual(
+            classifyLogoutReply(body, network: .linkedin),
+            .prompt(.genericInput(instruction: body, fieldLabel: "Risposta"))
+        )
+    }
+
+    func testDetectsListedLoginsWithoutBackticks() {
+        XCTAssertTrue(SourceWizardParser.hasNoListedLogins(in: "Usage: `!wa logout <login ID>`\n\nYour logins:"))
+        XCTAssertFalse(SourceWizardParser.hasNoListedLogins(in: "Your logins:\n- alice (Alice) - CONNECTED"))
+        XCTAssertFalse(SourceWizardParser.hasNoListedLogins(in: "Your logins:\n1. alice (Alice)"))
+        XCTAssertFalse(SourceWizardParser.hasNoListedLogins(in: "Your logins:\n2) alice (Alice)"))
+        XCTAssertFalse(SourceWizardParser.hasNoListedLogins(in: "Your logins:\n• alice (Alice)"))
+        XCTAssertFalse(SourceWizardParser.hasNoListedLogins(in: "Your logins:\n+ alice (Alice)"))
+    }
 }

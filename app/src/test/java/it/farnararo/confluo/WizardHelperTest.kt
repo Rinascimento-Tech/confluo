@@ -4,6 +4,7 @@ import it.farnararo.confluo.model.BridgeNetwork
 import it.farnararo.confluo.ui.canResendAfterSetManagement
 import it.farnararo.confluo.ui.describeWizardCommand
 import it.farnararo.confluo.ui.extractCancelCommand
+import it.farnararo.confluo.ui.hasNoListedLogins
 import it.farnararo.confluo.ui.isOngoingLoginMessage
 import it.farnararo.confluo.ui.wizardReplyTimeoutMillis
 import org.junit.Assert.assertEquals
@@ -64,5 +65,20 @@ class WizardHelperTest {
         assertEquals(12_000L, wizardReplyTimeoutMillis(BridgeNetwork.WHATSAPP, "login qr"))
         assertEquals(12_000L, wizardReplyTimeoutMillis(BridgeNetwork.EMAIL, null))
         assertEquals(12_000L, wizardReplyTimeoutMillis(null, "login x"))
+    }
+
+    @Test
+    fun `empty logout login list has no listed logins`() {
+        assertTrue(hasNoListedLogins("Usage: `!wa logout <login ID>`\n\nYour logins:"))
+    }
+
+    @Test
+    fun `logout login lists without backticks still count as listed logins`() {
+        assertFalse(hasNoListedLogins("Your logins:\n- alice (Alice) - CONNECTED"))
+        assertFalse(hasNoListedLogins("Your logins:\n1. alice (Alice)"))
+        assertFalse(hasNoListedLogins("Your logins:\n2) alice (Alice)"))
+        assertFalse(hasNoListedLogins("Your logins:\n• alice (Alice)"))
+        assertFalse(hasNoListedLogins("Your logins:\n+ alice (Alice)"))
+        assertFalse(hasNoListedLogins("Your logins:\n* `393331234567` (Lorenzo)"))
     }
 }
