@@ -1244,7 +1244,7 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun sendUriAttachment(uri: Uri, forceImage: Boolean) {
-        val (_, timeline) = attachmentTarget() ?: run {
+        val (roomId, timeline) = attachmentTarget() ?: run {
             reportChatError(ERROR_CHAT_NOT_READY)
             return
         }
@@ -1263,6 +1263,7 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
                     val input = resolver.openInputStream(uri) ?: error("Cannot open attachment")
                     input.use { inp -> tempFile.outputStream().use { out -> inp.copyTo(out) } }
                     check(tempFile.length() > 0L) { "Empty attachment" }
+                    manager.resumeSendQueue(roomId)
                     if (forceImage || mimeType.startsWith("image/")) {
                         manager.sendImageFile(timeline, tempFile, mimeType)
                     } else {
@@ -1280,7 +1281,7 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun sendVoiceNote(file: File, durationMs: Long) {
-        val (_, timeline) = attachmentTarget() ?: run {
+        val (roomId, timeline) = attachmentTarget() ?: run {
             reportChatError("Nota vocale non inviata: ${ERROR_CHAT_NOT_READY.replaceFirstChar { it.lowercase() }}")
             viewModelScope.launch(Dispatchers.IO) { file.delete() }
             return
@@ -1289,6 +1290,7 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     check(file.exists() && file.length() > 0L) { "Empty voice note" }
+                    manager.resumeSendQueue(roomId)
                     manager.sendAudioFile(timeline, file, "audio/mp4", durationMs)
                 }
             }
