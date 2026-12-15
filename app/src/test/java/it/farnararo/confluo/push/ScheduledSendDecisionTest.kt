@@ -1,5 +1,6 @@
 package it.farnararo.confluo.push
 
+import androidx.work.ExistingWorkPolicy
 import it.farnararo.confluo.model.ScheduledMessage
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -50,6 +51,16 @@ class ScheduledSendDecisionTest {
         val marked = listOf(scheduled("a"), scheduled("b")).markedFailed("b")
         assertEquals(listOf(false, true), marked.map { it.failed })
         assertEquals(listOf("a", "b"), marked.map { it.id })
+    }
+
+    @Test
+    fun appStartKeepsPendingWorkAndItsAttemptCount() {
+        assertEquals(ExistingWorkPolicy.KEEP, ScheduledWorkTrigger.APP_START.existingWorkPolicy)
+    }
+
+    @Test
+    fun userChangeReplacesPendingWork() {
+        assertEquals(ExistingWorkPolicy.REPLACE, ScheduledWorkTrigger.USER_CHANGE.existingWorkPolicy)
     }
 
     @Test

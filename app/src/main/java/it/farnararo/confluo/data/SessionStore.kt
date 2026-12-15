@@ -134,21 +134,15 @@ class SessionStore(
         private val KEY_INCOGNITO_GLOBAL = booleanPreferencesKey("incognito_global")
         private val KEY_INCOGNITO_ROOM_IDS = stringSetPreferencesKey("incognito_room_ids")
         private val jsonCodec = Json { ignoreUnknownKeys = true }
+        private val scheduledMessagesPreference =
+            JsonListPreference(KEY_SCHEDULED_MESSAGES_JSON, ScheduledMessage.serializer(), jsonCodec)
+        private val remindersPreference = JsonListPreference(KEY_REMINDERS_JSON, ChatReminder.serializer(), jsonCodec)
     }
 
-    val scheduledMessagesFlow: Flow<List<ScheduledMessage>> = context.dataStore.data.map { prefs ->
-        val raw = prefs[KEY_SCHEDULED_MESSAGES_JSON] ?: return@map emptyList()
-        runCatching {
-            jsonCodec.decodeFromString(ListSerializer(ScheduledMessage.serializer()), raw)
-        }.getOrDefault(emptyList())
-    }
+    val scheduledMessagesFlow: Flow<List<ScheduledMessage>> =
+        context.dataStore.data.map(scheduledMessagesPreference::read)
 
-    val remindersFlow: Flow<List<ChatReminder>> = context.dataStore.data.map { prefs ->
-        val raw = prefs[KEY_REMINDERS_JSON] ?: return@map emptyList()
-        runCatching {
-            jsonCodec.decodeFromString(ListSerializer(ChatReminder.serializer()), raw)
-        }.getOrDefault(emptyList())
-    }
+    val remindersFlow: Flow<List<ChatReminder>> = context.dataStore.data.map(remindersPreference::read)
 
     val roomDraftsFlow: Flow<Map<String, RoomDraft>> = context.dataStore.data.map { prefs ->
         val raw = prefs[KEY_ROOM_DRAFTS_JSON] ?: return@map emptyMap()
@@ -461,33 +455,13 @@ class SessionStore(
 
     suspend fun loadScheduledMessages(): List<ScheduledMessage> = scheduledMessagesFlow.first()
 
-    suspend fun saveScheduledMessages(items: List<ScheduledMessage>) {
-        context.dataStore.edit { prefs ->
-            if (items.isEmpty()) {
-                prefs.remove(KEY_SCHEDULED_MESSAGES_JSON)
-            } else {
-                prefs[KEY_SCHEDULED_MESSAGES_JSON] = jsonCodec.encodeToString(
-                    ListSerializer(ScheduledMessage.serializer()),
-                    items,
-                )
-            }
-        }
-    }
+    suspend fun updateScheduledMessages(transform: (List<ScheduledMessage>) -> List<ScheduledMessage>) =
+        scheduledMessagesPreference.update(context.dataStore, transform)
 
     suspend fun loadReminders(): List<ChatReminder> = remindersFlow.first()
 
-    suspend fun saveReminders(items: List<ChatReminder>) {
-        context.dataStore.edit { prefs ->
-            if (items.isEmpty()) {
-                prefs.remove(KEY_REMINDERS_JSON)
-            } else {
-                prefs[KEY_REMINDERS_JSON] = jsonCodec.encodeToString(
-                    ListSerializer(ChatReminder.serializer()),
-                    items,
-                )
-            }
-        }
-    }
+    suspend fun updateReminders(transform: (List<ChatReminder>) -> List<ChatReminder>) =
+        remindersPreference.update(context.dataStore, transform)
 
     val widgetSnapshotFlow: Flow<WidgetSnapshot> = context.dataStore.data.map { prefs ->
         val raw = prefs[KEY_WIDGET_SNAPSHOT_JSON] ?: return@map WidgetSnapshot()

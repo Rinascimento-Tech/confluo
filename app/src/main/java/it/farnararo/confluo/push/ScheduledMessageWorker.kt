@@ -3,7 +3,6 @@ package it.farnararo.confluo.push
 import android.content.Context
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
-import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
@@ -28,13 +27,12 @@ class ScheduledMessageWorker(
         val sent = app.backgroundSync.holdSync { sendScheduled(app.matrixManager, item) }
         return when (scheduledSendOutcome(sent, runAttemptCount)) {
             ScheduledSendOutcome.SENT -> {
-                val remaining = app.sessionStore.loadScheduledMessages().filterNot { it.id == scheduleId }
-                app.sessionStore.saveScheduledMessages(remaining)
+                app.sessionStore.updateScheduledMessages { items -> items.filterNot { it.id == scheduleId } }
                 Result.success()
             }
             ScheduledSendOutcome.RETRY -> Result.retry()
             ScheduledSendOutcome.GIVE_UP -> {
-                app.sessionStore.saveScheduledMessages(app.sessionStore.loadScheduledMessages().markedFailed(scheduleId))
+                app.sessionStore.updateScheduledMessages { it.markedFailed(scheduleId) }
                 val appLockEnabled = app.sessionStore.isAppLockEnabled()
                 showScheduledMessageFailedNotification(app, item, appLockEnabled = appLockEnabled)
                 Result.failure()
@@ -58,7 +56,7 @@ class ScheduledMessageWorker(
         private const val FRESH_ROOMS_TIMEOUT_MS = 20_000L
         private fun uniqueName(id: String) = "confluo_sched_$id"
 
-        fun enqueue(context: Context, scheduleId: String, scheduledAtMs: Long) {
+        fun enqueue(context: Context, scheduleId: String, scheduledAtMs: Long, trigger: ScheduledWorkTrigger) {
             val delayMs = (scheduledAtMs - System.currentTimeMillis()).coerceAtLeast(0L)
             val req = OneTimeWorkRequestBuilder<ScheduledMessageWorker>()
                 .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
@@ -69,7 +67,7 @@ class ScheduledMessageWorker(
                 .build()
             WorkManager.getInstance(context).enqueueUniqueWork(
                 uniqueName(scheduleId),
-                ExistingWorkPolicy.REPLACE,
+                trigger.existingWorkPolicy,
                 req,
             )
         }

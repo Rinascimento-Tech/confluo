@@ -447,19 +447,17 @@ class MatrixClientManager(
     suspend fun tryRestoreSession(): Boolean = clientMutex.restoreUnlessAttached(isAttached = { client != null }) {
         withContext(Dispatchers.IO) {
             val saved = sessionStore.loadSession() ?: return@withContext false
-            var builtClient: Client? = null
-            try {
-                val passphrase = resolveStorePassphraseForExistingSession()
-                val c = buildClient(saved.homeserverUrl, discover = false, storePassphrase = passphrase)
-                builtClient = c
-                c.restoreSession(saved)
-                attachClient(c)
-                true
-            } catch (err: Exception) {
-                Log.w("ConfluoMatrix", "tryRestoreSession failed", err)
-                builtClient?.let { runCatching { it.destroy() } }
-                false
-            }
+            restoreBuiltClient(
+                build = {
+                    val passphrase = resolveStorePassphraseForExistingSession()
+                    buildClient(saved.homeserverUrl, discover = false, storePassphrase = passphrase)
+                },
+                restore = { builtClient ->
+                    builtClient.restoreSession(saved)
+                    attachClient(builtClient)
+                },
+                discard = { it.destroy() },
+            ).onFailure { Log.w("ConfluoMatrix", "tryRestoreSession failed", it) }.isSuccess
         }
     }
 
@@ -2945,11 +2943,15 @@ class MatrixClientManager(
             }
         }
 
+    suspend fun resumeSendQueue(roomId: String) {
+        withContext(Dispatchers.IO) { getRoom(roomId)?.ensureSendQueueEnabled() }
+    }
+
     suspend fun sendTextToRoom(roomId: String, text: String, replyToEventId: String? = null): Boolean =
         withContext(Dispatchers.IO) {
             val room = getRoom(roomId) ?: return@withContext false
             runCatchingUnlessCancelled {
-                room.enableSendQueue(true)
+                room.ensureSendQueueEnabled()
                 room.sendAndConfirmDelivery { timeline -> sendText(timeline, text, replyToEventId) }
             }.getOrDefault(false)
         }

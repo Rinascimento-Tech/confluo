@@ -9,6 +9,10 @@ import org.matrix.rustcomponents.sdk.Timeline
 
 private const val DELIVERY_TIMEOUT_MS = 30_000L
 
+internal fun Room.ensureSendQueueEnabled() {
+    if (!isSendQueueEnabled()) enableSendQueue(true)
+}
+
 internal suspend fun Room.sendAndConfirmDelivery(send: suspend (Timeline) -> SendHandle): Boolean {
     val watcher = SendQueueDeliveryWatcher()
     val subscription = subscribeToSendQueueUpdates(watcher)

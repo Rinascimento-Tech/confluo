@@ -31,8 +31,7 @@ class ReminderWorker(
             appLockEnabled = appLockEnabled,
         )
 
-        val remaining = app.sessionStore.loadReminders().filterNot { it.id == reminderId }
-        app.sessionStore.saveReminders(remaining)
+        app.sessionStore.updateReminders { items -> items.filterNot { it.id == reminderId } }
         return Result.success()
     }
 
