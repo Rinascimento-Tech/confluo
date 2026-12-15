@@ -126,6 +126,7 @@ class SessionStore(
         private val KEY_BOOKMARKS_JSON = stringPreferencesKey("bookmarks_json")
         private val KEY_AUTO_ARCHIVE_RULE = stringPreferencesKey("auto_archive_rule")
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
+        private val KEY_PHOTO_SEND_QUALITY = stringPreferencesKey("photo_send_quality")
         private val KEY_SCHEDULED_MESSAGES_JSON = stringPreferencesKey("scheduled_messages_json")
         private val KEY_REMINDERS_JSON = stringPreferencesKey("reminders_json")
         private val KEY_WIDGET_SNAPSHOT_JSON = stringPreferencesKey("widget_snapshot_json")
@@ -177,6 +178,10 @@ class SessionStore(
         prefs[KEY_THEME_MODE]?.let { raw ->
             runCatching { ThemeMode.valueOf(raw) }.getOrNull()
         } ?: ThemeMode.SYSTEM
+    }
+
+    val photoSendQualityFlow: Flow<PhotoSendQuality> = context.dataStore.data.map { prefs ->
+        photoSendQualityFromStored(prefs[KEY_PHOTO_SEND_QUALITY])
     }
 
     val appLockSettingsFlow: Flow<AppLockSettings> = context.dataStore.data.map { prefs ->
@@ -405,6 +410,12 @@ class SessionStore(
     suspend fun setThemeMode(mode: ThemeMode) {
         context.dataStore.edit { prefs ->
             prefs[KEY_THEME_MODE] = mode.name
+        }
+    }
+
+    suspend fun setPhotoSendQuality(quality: PhotoSendQuality) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_PHOTO_SEND_QUALITY] = quality.name
         }
     }
 
