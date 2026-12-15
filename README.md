@@ -17,12 +17,12 @@
 ---
 
 > [!CAUTION]
-> **Confluo is in alpha.** Expect rough edges, especially when installing on setups we haven't tried yet. If something goes wrong, please [open an issue](https://github.com/getconfluo/confluo/issues) with what you ran and what you saw, or send a pull request. Every report helps make Confluo install flawlessly for everyone.
+> **Confluo is in alpha.** Expect rough edges, especially when installing on setups we haven't tried yet. If something goes wrong, please [open an issue](https://github.com/Rinascimento-Tech/confluo/issues) with what you ran and what you saw, or send a pull request. Every report helps make Confluo install flawlessly for everyone.
 
 **Confluo** is a cross-platform, self-hosted Matrix messaging suite with native clients for **Android, Linux, macOS, iOS, and Windows**, paired with a modular Docker backend. Connect directly to your own Matrix homeserver (Synapse with native Sliding Sync, MSC4186), Mautrix bridges, custom marketplace & email bridges, and AI assistants—no central message servers, no telemetry, full control over your data.
 
-- **Website & downloads:** [getconfluo.it](https://getconfluo.it) · [Latest GitHub Release](https://github.com/getconfluo/confluo/releases/latest)
-- **Home Assistant add-ons & HACS integration:** [getconfluo/confluo-ha](https://github.com/getconfluo/confluo-ha)
+- **Website & downloads:** [getconfluo.it](https://getconfluo.it) · [Latest GitHub Release](https://github.com/Rinascimento-Tech/confluo/releases/latest)
+- **Home Assistant add-ons & HACS integration:** [Rinascimento-Tech/confluo-ha](https://github.com/Rinascimento-Tech/confluo-ha)
 
 ## Native Clients
 
@@ -90,7 +90,7 @@ The setup wizard (`backend/confluo_setup.py`) generates random credentials, conf
 - Stateless FCM push gateway: [`backend/sygnal/README.md`](backend/sygnal/README.md)
 - Automated deployment runbook for AI agents: [`backend/AGENT_INSTALL.md`](backend/AGENT_INSTALL.md)
 - Full server-side architecture & bridge guide: [`SERVER_SETUP.md`](SERVER_SETUP.md)
-- Running on Home Assistant OS / Supervised: [getconfluo/confluo-ha](https://github.com/getconfluo/confluo-ha)
+- Running on Home Assistant OS / Supervised: [Rinascimento-Tech/confluo-ha](https://github.com/Rinascimento-Tech/confluo-ha)
 
 ## Repository Structure
 

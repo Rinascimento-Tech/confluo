@@ -21,8 +21,8 @@
   </description>
   <launchable type="desktop-id">it.farnararo.confluo.desktop</launchable>
   <url type="homepage">https://getconfluo.it</url>
-  <url type="bugtracker">https://github.com/getconfluo/confluo/issues</url>
-  <url type="vcs-browser">https://github.com/getconfluo/confluo</url>
+  <url type="bugtracker">https://github.com/Rinascimento-Tech/confluo/issues</url>
+  <url type="vcs-browser">https://github.com/Rinascimento-Tech/confluo</url>
   <content_rating type="oars-1.1">
     <content_attribute id="social-chat">intense</content_attribute>
   </content_rating>

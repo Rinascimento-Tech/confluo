@@ -9,7 +9,7 @@ This directory contains the offline build-from-source Flatpak manifest for submi
 3. Update `url` and `sha256` in `it.farnararo.confluo.yml` to match the GitHub release source tarball:
    ```bash
    TAG="v1.0.10"
-   curl -fsSL "https://github.com/getconfluo/confluo/archive/refs/tags/${TAG}.tar.gz" | sha256sum
+   curl -fsSL "https://github.com/Rinascimento-Tech/confluo/archive/refs/tags/${TAG}.tar.gz" | sha256sum
    ```
    and regenerate `cargo-sources.json` if `linux/Cargo.lock` changed (`python3 linux/packaging/flathub/generate-cargo-sources.py`).
 4. Fork `https://github.com/flathub/flathub`, branch from `new-pr`, copy `it.farnararo.confluo.yml` and `cargo-sources.json` into the root of that branch, and open a PR targeting `flathub/flathub:new-pr`.

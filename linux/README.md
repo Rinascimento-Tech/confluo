@@ -15,7 +15,7 @@ Native Linux desktop client for **Confluo** built in Rust with **GTK4**, **Libad
 
 ## Installation
 
-Prebuilt Linux packages are published on [GitHub Releases](https://github.com/getconfluo/confluo/releases/latest):
+Prebuilt Linux packages are published on [GitHub Releases](https://github.com/Rinascimento-Tech/confluo/releases/latest):
 
 - **Arch Linux / EndeavourOS / Manjaro**: `sudo pacman -U confluo-<version>-linux-x86_64.pkg.tar.zst`
 - **Debian / Ubuntu / Linux Mint**: `sudo apt install ./confluo-<version>-linux-x86_64.deb`

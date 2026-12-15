@@ -12,8 +12,8 @@ provides=('confluo')
 conflicts=('confluo' 'confluo-git')
 options=('!debug' '!strip')
 source=(
-  "https://github.com/getconfluo/confluo/releases/download/v${pkgver}/confluo-${pkgver}-linux-x86_64.tar.gz"
-  "LICENSE-${pkgver}::https://raw.githubusercontent.com/getconfluo/confluo/v${pkgver}/LICENSE"
+  "https://github.com/Rinascimento-Tech/confluo/releases/download/v${pkgver}/confluo-${pkgver}-linux-x86_64.tar.gz"
+  "LICENSE-${pkgver}::https://raw.githubusercontent.com/Rinascimento-Tech/confluo/v${pkgver}/LICENSE"
 )
 sha256sums=(
   'e65f563ac3ee564810109c3046e4b776a1e043ef91c2ac598fa8169d20f1c1ed'
