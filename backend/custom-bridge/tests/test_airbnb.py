@@ -346,6 +346,33 @@ def test_airbnb_antibot_and_session_expired_errors(airbnb_env):
     asyncio.run(_run())
 
 
+def test_airbnb_failed_login_keeps_the_working_session(airbnb_env):
+    async def _run():
+        _, store, _, airbnb_transport, airbnb = airbnb_env
+        working_session = await airbnb.login_with_input(
+            "_airbed_session_id=sess123; _aat=opaque-token"
+        )
+        airbnb._client.cookies.set("bev", "rotated-by-server", domain=".airbnb.it", path="/")
+
+        airbnb_transport.block_antibot = True
+        with pytest.raises(ValueError, match="anti-bot"):
+            await airbnb.login_with_input(
+                json.dumps(
+                    {
+                        "cookies": "_airbed_session_id=other; _aat=other-token",
+                        "base_url": "https://www.airbnb.fr",
+                    }
+                )
+            )
+
+        assert airbnb._current_session_dict() == working_session
+        assert airbnb._client.cookies.get("_airbed_session_id", domain=".airbnb.it") == "sess123"
+        assert airbnb._client.cookies.get("bev") == "rotated-by-server"
+        store.close()
+
+    asyncio.run(_run())
+
+
 def test_airbnb_send_refreshes_csrf_on_403(airbnb_env):
     async def _run():
         _, store, _, airbnb_transport, airbnb = airbnb_env

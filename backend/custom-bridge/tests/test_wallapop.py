@@ -322,6 +322,36 @@ def test_wallapop_antibot_and_expired_errors(wallapop_env):
     asyncio.run(_run())
 
 
+def test_wallapop_failed_login_keeps_the_working_session(wallapop_env):
+    async def _run():
+        _, store, _, wallapop_transport, wallapop = wallapop_env
+        working_cookies = (
+            f"accessToken={_make_jwt('me_hash_999')}; "
+            "__Secure-next-auth.session-token=nextsess; device_id=dev-1"
+        )
+        working_session = await wallapop.login_with_input(working_cookies)
+        wallapop._client.cookies.set("datadome", "rotated-by-server", domain=".wallapop.com", path="/")
+
+        wallapop_transport.block_antibot = True
+        with pytest.raises(ValueError, match="anti-bot"):
+            await wallapop.login_with_input(
+                json.dumps(
+                    {
+                        "cookies": f"accessToken={_make_jwt('other_hash')}; device_id=dev-2",
+                        "base_url": "https://es.wallapop.com",
+                    }
+                )
+            )
+
+        assert wallapop._current_session_dict() == working_session
+        assert wallapop._client.cookies.get("__Secure-next-auth.session-token") == "nextsess"
+        assert wallapop._client.cookies.get("device_id") == "dev-1"
+        assert wallapop._client.cookies.get("datadome") == "rotated-by-server"
+        store.close()
+
+    asyncio.run(_run())
+
+
 def test_wallapop_parse_delivery_and_idless_messages(wallapop_env):
     _, store, _, _, wallapop = wallapop_env
     wallapop.user_id = "me_hash_999"

@@ -26,6 +26,7 @@ from connectors.base import (
     parse_retry_after,
     validate_portal_base_url,
 )
+from connectors.session_rollback import SessionRollbackMixin
 
 DEFAULT_AIRBNB_BASE_URL = "https://www.airbnb.it"
 DEFAULT_AIRBNB_API_KEY = "d306zoyjsyarp7ifhu67rjxn52tv0t20"
@@ -240,9 +241,22 @@ def _extract_message_text(msg: dict[str, Any]) -> str:
     return ""
 
 
-class AirbnbConnector(BaseConnector):
+class AirbnbConnector(BaseConnector, SessionRollbackMixin):
     """Bridges Airbnb host/guest conversations via Airbnb web v3 Viaduct GraphQL endpoints."""
 
+    session_attributes = (
+        "base_url",
+        "cookies",
+        "api_key",
+        "csrf_token",
+        "user_id",
+        "username",
+        "user_agent",
+        "inbox_hash",
+        "thread_hash",
+        "send_hash",
+        "_conv_markers",
+    )
     name = "airbnb"
     display_name = "Airbnb"
     bot_localpart = "airbnbbot"
@@ -407,6 +421,9 @@ class AirbnbConnector(BaseConnector):
         }
 
     async def login_with_input(self, raw_input: str) -> dict[str, Any]:
+        return await self._login_or_restore(lambda: self._login_with_input(raw_input))
+
+    async def _login_with_input(self, raw_input: str) -> dict[str, Any]:
         text = raw_input.strip()
         if not text:
             raise ValueError("Credenziali Airbnb mancanti.")
