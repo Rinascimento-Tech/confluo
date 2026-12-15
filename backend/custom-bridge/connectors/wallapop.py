@@ -26,6 +26,7 @@ from connectors.base import (
     load_cookie_header,
     parse_retry_after,
 )
+from connectors.session_rollback import SessionRollbackMixin
 
 DEFAULT_WALLAPOP_WEB_BASE = "https://it.wallapop.com"
 DEFAULT_WALLAPOP_API_ROOT = "https://api.wallapop.com"
@@ -172,9 +173,20 @@ def _parse_pubnub_ack(payload: Any) -> bool:
     return str(payload[1]).strip().lower() == "sent"
 
 
-class WallapopConnector(BaseConnector):
+class WallapopConnector(BaseConnector, SessionRollbackMixin):
     """Bridges Wallapop buyer/seller conversations via BFF messaging + PubNub REST."""
 
+    session_attributes = (
+        "web_base_url",
+        "cookies",
+        "access_token",
+        "device_id",
+        "user_id",
+        "username",
+        "user_agent",
+        "_conv_markers",
+        "_thread_meta",
+    )
     name = "wallapop"
     display_name = "Wallapop"
     bot_localpart = "wallapopbot"
@@ -342,6 +354,9 @@ class WallapopConnector(BaseConnector):
         return resp
 
     async def login_with_input(self, raw_input: str) -> dict[str, Any]:
+        return await self._login_or_restore(lambda: self._login_with_input(raw_input))
+
+    async def _login_with_input(self, raw_input: str) -> dict[str, Any]:
         text = raw_input.strip()
         if not text:
             raise ValueError("Credenziali Wallapop mancanti.")

@@ -566,6 +566,8 @@ class AppserviceBridge:
                 f"Successfully logged in as `{st.account_label}`.",
             )
         except Exception as exc:
+            if self._session_generation.get(connector.name, 0) != login_gen:
+                await connector.logout()
             await self.matrix.send_text(
                 bot_mxid,
                 room_id,
