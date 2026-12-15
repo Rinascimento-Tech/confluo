@@ -8,10 +8,12 @@ from email.utils import formatdate, make_msgid
 from ..base import ConnectorError, SessionExpiredError
 from .settings import ALLOWED_SMTP_PORTS, MailAccount
 from .thread_ids import outgoing_message_id
+from .xoauth2 import Xoauth2Responder
 
 CONNECTION_TIMEOUT_SECONDS = 20
 IMPLICIT_TLS_PORT = 465
 CREDENTIAL_REJECTION_CODES = frozenset({530, 534, 535})
+UNSUPPORTED_ADDRESS_MESSAGE = "Indirizzo non supportato per l'accesso Microsoft."
 
 
 class SmtpSender:
@@ -79,6 +81,15 @@ class _AuthenticatedSmtp:
         self._account = account
         self._client: smtplib.SMTP | None = None
 
+    def _authenticate(self, client: smtplib.SMTP) -> None:
+        account = self._account
+        if account.oauth is None:
+            client.login(account.address, account.password)
+            return
+        responder = Xoauth2Responder(account.address, account.oauth.access_token)
+        client.ehlo_or_helo_if_needed()
+        client.auth("XOAUTH2", responder, initial_response_ok=True)
+
     def __enter__(self) -> smtplib.SMTP:
         context = ssl.create_default_context()
         account = self._account
@@ -95,12 +106,15 @@ class _AuthenticatedSmtp:
                 )
                 self._client = client
                 client.starttls(context=context)
-            client.login(account.address, account.password)
+            self._authenticate(client)
         except smtplib.SMTPAuthenticationError as exc:
             self._quit()
             if exc.smtp_code in CREDENTIAL_REJECTION_CODES:
                 raise SessionExpiredError(f"Accesso SMTP rifiutato: {exc}") from exc
             raise ConnectorError(f"Autenticazione SMTP temporaneamente non riuscita: {exc}") from exc
+        except UnicodeEncodeError as exc:
+            self._quit()
+            raise ConnectorError(UNSUPPORTED_ADDRESS_MESSAGE) from exc
         except (smtplib.SMTPException, OSError) as exc:
             self._quit()
             raise ConnectorError(f"Connessione SMTP fallita: {exc}") from exc
