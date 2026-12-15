@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import copy
 import json
 from typing import Any
 from urllib.parse import unquote
@@ -322,31 +323,118 @@ def test_wallapop_antibot_and_expired_errors(wallapop_env):
     asyncio.run(_run())
 
 
-def test_wallapop_failed_login_keeps_the_working_session(wallapop_env):
+WORKING_WALLAPOP_COOKIES = (
+    f"accessToken={_make_jwt('me_hash_999')}; "
+    "__Secure-next-auth.session-token=nextsess; device_id=dev-1"
+)
+
+
+def _connector_state(connector: WallapopConnector) -> dict[str, Any]:
+    return copy.deepcopy({name: value for name, value in vars(connector).items() if name != "_client"})
+
+
+def _reject_with_antibot(transport: FakeWallapopTransport) -> None:
+    transport.block_antibot = True
+
+
+def _reject_with_unauthorized(transport: FakeWallapopTransport) -> None:
+    transport.expire_first_inbox = True
+
+
+@pytest.mark.parametrize(
+    ("rejected_input", "reject_login", "error_match"),
+    [
+        (
+            json.dumps(
+                {
+                    "cookies": f"accessToken={_make_jwt('other_hash')}; device_id=dev-2",
+                    "base_url": "https://es.wallapop.com",
+                }
+            ),
+            _reject_with_antibot,
+            "anti-bot",
+        ),
+        (_make_jwt("other_hash"), _reject_with_unauthorized, "HTTP 401"),
+    ],
+)
+def test_wallapop_failed_login_keeps_the_working_session(
+    wallapop_env, rejected_input, reject_login, error_match
+):
     async def _run():
         _, store, _, wallapop_transport, wallapop = wallapop_env
-        working_cookies = (
-            f"accessToken={_make_jwt('me_hash_999')}; "
-            "__Secure-next-auth.session-token=nextsess; device_id=dev-1"
-        )
-        working_session = await wallapop.login_with_input(working_cookies)
+        working_session = await wallapop.login_with_input(WORKING_WALLAPOP_COOKIES)
+        wallapop._conv_markers["conv_abc123"] = "1700000000"
+        wallapop._thread_meta["conv_abc123"] = {"channel": "chat.peer", "peer_id": "peer_hash_555"}
         wallapop._client.cookies.set("datadome", "rotated-by-server", domain=".wallapop.com", path="/")
+        state_before_failed_login = _connector_state(wallapop)
 
-        wallapop_transport.block_antibot = True
-        with pytest.raises(ValueError, match="anti-bot"):
-            await wallapop.login_with_input(
-                json.dumps(
-                    {
-                        "cookies": f"accessToken={_make_jwt('other_hash')}; device_id=dev-2",
-                        "base_url": "https://es.wallapop.com",
-                    }
-                )
-            )
+        reject_login(wallapop_transport)
+        with pytest.raises(ValueError, match=error_match):
+            await wallapop.login_with_input(rejected_input)
 
+        assert _connector_state(wallapop) == state_before_failed_login
         assert wallapop._current_session_dict() == working_session
         assert wallapop._client.cookies.get("__Secure-next-auth.session-token") == "nextsess"
         assert wallapop._client.cookies.get("device_id") == "dev-1"
         assert wallapop._client.cookies.get("datadome") == "rotated-by-server"
+        store.close()
+
+    asyncio.run(_run())
+
+
+def test_wallapop_logout_during_a_failing_login_stays_logged_out(wallapop_env, monkeypatch):
+    async def _run():
+        bridge, store, _, wallapop_transport, wallapop = wallapop_env
+        management_room = "!mgmt_wallapop:example.com"
+        await bridge.initialize()
+        await bridge.handle_transaction(
+            [
+                {
+                    "type": "m.room.member",
+                    "room_id": management_room,
+                    "sender": "@alice:example.com",
+                    "state_key": "@wallapopbot:example.com",
+                    "content": {"membership": "invite"},
+                }
+            ]
+        )
+        await bridge._perform_login(wallapop, management_room, WORKING_WALLAPOP_COOKIES)
+        await bridge.drain_background()
+        assert store.get_session("wallapop")
+
+        validation_started = asyncio.Event()
+        allow_validation = asyncio.Event()
+        validate_session = wallapop._validate_and_hydrate_session
+
+        async def validate_after_logout() -> None:
+            validation_started.set()
+            await allow_validation.wait()
+            await validate_session()
+
+        monkeypatch.setattr(wallapop, "_validate_and_hydrate_session", validate_after_logout)
+        wallapop_transport.block_antibot = True
+        login_task = asyncio.create_task(
+            bridge._perform_login(wallapop, management_room, _make_jwt("other_hash"))
+        )
+        await validation_started.wait()
+        await bridge.handle_transaction(
+            [
+                {
+                    "type": "m.room.message",
+                    "room_id": management_room,
+                    "sender": "@alice:example.com",
+                    "content": {"msgtype": "m.text", "body": "logout"},
+                }
+            ]
+        )
+        allow_validation.set()
+        await login_task
+        await bridge.drain_background()
+
+        assert not store.get_session("wallapop")
+        assert wallapop.access_token == ""
+        assert wallapop.cookies == ""
+        assert not (await wallapop.status()).connected
         store.close()
 
     asyncio.run(_run())

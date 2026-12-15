@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import copy
 import json
 from typing import Any
 
@@ -346,25 +347,54 @@ def test_airbnb_antibot_and_session_expired_errors(airbnb_env):
     asyncio.run(_run())
 
 
-def test_airbnb_failed_login_keeps_the_working_session(airbnb_env):
+def _connector_state(connector: AirbnbConnector) -> dict[str, Any]:
+    return copy.deepcopy({name: value for name, value in vars(connector).items() if name != "_client"})
+
+
+def _reject_with_antibot(transport: FakeAirbnbTransport) -> None:
+    transport.block_antibot = True
+
+
+def _reject_with_expired_session(transport: FakeAirbnbTransport) -> None:
+    transport.expire_session = True
+
+
+@pytest.mark.parametrize(
+    ("rejected_input", "reject_login", "error_match"),
+    [
+        (
+            json.dumps(
+                {
+                    "cookies": "_airbed_session_id=other; _aat=other-token",
+                    "base_url": "https://www.airbnb.fr",
+                    "api_key": "other_api_key",
+                    "csrf_token": "other-csrf",
+                    "inbox_hash": "other_inbox_hash",
+                }
+            ),
+            _reject_with_antibot,
+            "anti-bot",
+        ),
+        ("_airbed_session_id=other; _aat=other-token", _reject_with_expired_session, r"rifiutato la sessione \("),
+    ],
+)
+def test_airbnb_failed_login_keeps_the_working_session(
+    airbnb_env, rejected_input, reject_login, error_match
+):
     async def _run():
         _, store, _, airbnb_transport, airbnb = airbnb_env
         working_session = await airbnb.login_with_input(
             "_airbed_session_id=sess123; _aat=opaque-token"
         )
+        airbnb._conv_markers[airbnb_transport.thread_gid] = "1700000000"
         airbnb._client.cookies.set("bev", "rotated-by-server", domain=".airbnb.it", path="/")
+        state_before_failed_login = _connector_state(airbnb)
 
-        airbnb_transport.block_antibot = True
-        with pytest.raises(ValueError, match="anti-bot"):
-            await airbnb.login_with_input(
-                json.dumps(
-                    {
-                        "cookies": "_airbed_session_id=other; _aat=other-token",
-                        "base_url": "https://www.airbnb.fr",
-                    }
-                )
-            )
+        reject_login(airbnb_transport)
+        with pytest.raises(ValueError, match=error_match):
+            await airbnb.login_with_input(rejected_input)
 
+        assert _connector_state(airbnb) == state_before_failed_login
         assert airbnb._current_session_dict() == working_session
         assert airbnb._client.cookies.get("_airbed_session_id", domain=".airbnb.it") == "sess123"
         assert airbnb._client.cookies.get("bev") == "rotated-by-server"
