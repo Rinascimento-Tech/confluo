@@ -1,8 +1,14 @@
 package it.farnararo.confluo.push
 
+import androidx.work.ExistingWorkPolicy
 import it.farnararo.confluo.model.ScheduledMessage
 
 internal const val MAX_SCHEDULED_SEND_ATTEMPTS = 5
+
+enum class ScheduledWorkTrigger(internal val existingWorkPolicy: ExistingWorkPolicy) {
+    APP_START(ExistingWorkPolicy.KEEP),
+    USER_CHANGE(ExistingWorkPolicy.REPLACE),
+}
 
 internal enum class ScheduledSendOutcome { SENT, RETRY, GIVE_UP }
 

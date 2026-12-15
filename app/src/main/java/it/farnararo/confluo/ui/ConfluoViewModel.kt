@@ -18,6 +18,7 @@ import it.farnararo.confluo.data.SttClient
 import it.farnararo.confluo.data.SttSettings
 import it.farnararo.confluo.data.ThemeMode
 import it.farnararo.confluo.data.TimelineSession
+import it.farnararo.confluo.data.runCatchingUnlessCancelled
 import it.farnararo.confluo.model.AutoArchivePolicy
 import it.farnararo.confluo.model.AutoArchiveRule
 import it.farnararo.confluo.model.BookmarkedMessage
@@ -29,6 +30,7 @@ import it.farnararo.confluo.model.RoomDraft
 import it.farnararo.confluo.model.ScheduledMessage
 import it.farnararo.confluo.push.ReminderWorker
 import it.farnararo.confluo.push.ScheduledMessageWorker
+import it.farnararo.confluo.push.ScheduledWorkTrigger
 import java.util.UUID
 import it.farnararo.confluo.model.BridgeStatus
 import it.farnararo.confluo.model.InitialSyncState
@@ -63,8 +65,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.matrix.rustcomponents.sdk.MediaSource
 import org.matrix.rustcomponents.sdk.Timeline
@@ -210,9 +210,6 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
 
     private val uiPrefs = application.getSharedPreferences(UI_PREFS_NAME, android.content.Context.MODE_PRIVATE)
     private val autoArchiveTracker = AutoArchiveTracker(loadRestoredFromArchive())
-
-    /** Serialises read-modify-write updates of scheduled messages and reminders. */
-    private val productivityStoreMutex = Mutex()
 
     private val _isRestoring = MutableStateFlow(true)
     val isRestoring: StateFlow<Boolean> = _isRestoring.asStateFlow()
@@ -365,7 +362,7 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
             sessionStore.loadScheduledMessages().filterNot { it.failed }.forEach { item ->
-                ScheduledMessageWorker.enqueue(app, item.id, item.scheduledAtMs)
+                ScheduledMessageWorker.enqueue(app, item.id, item.scheduledAtMs, ScheduledWorkTrigger.APP_START)
             }
             sessionStore.loadReminders().forEach { item ->
                 ReminderWorker.enqueue(app, item.id, item.remindAtMs)
@@ -986,7 +983,10 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
         _replyingTo.value = null
         viewModelScope.launch {
             manager.sendTyping(targetRoomId, false)
-            val result = runCatching { manager.sendText(timeline, trimmed, replyId, mentionCandidates) }
+            val result = runCatchingUnlessCancelled {
+                manager.resumeSendQueue(targetRoomId)
+                manager.sendText(timeline, trimmed, replyId, mentionCandidates)
+            }
             if (result.isSuccess) {
                 sessionStore.saveRoomDraft(targetRoomId, null)
                 if (activeRootId != null && activeRootId != targetRoomId) {
@@ -1158,10 +1158,8 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
                 replyToEventId = replyToEventId,
                 scheduledAtMs = scheduledAtMs,
             )
-            productivityStoreMutex.withLock {
-                sessionStore.saveScheduledMessages(sessionStore.loadScheduledMessages() + item)
-            }
-            ScheduledMessageWorker.enqueue(app, item.id, item.scheduledAtMs)
+            sessionStore.updateScheduledMessages { it + item }
+            ScheduledMessageWorker.enqueue(app, item.id, item.scheduledAtMs, ScheduledWorkTrigger.USER_CHANGE)
             sessionStore.saveRoomDraft(roomId, null)
             _replyingTo.value = null
         }
@@ -1171,21 +1169,18 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
         val trimmed = newText.trim()
         if (trimmed.isEmpty()) return
         viewModelScope.launch {
-            productivityStoreMutex.withLock {
-                val updated = sessionStore.loadScheduledMessages().map {
+            sessionStore.updateScheduledMessages { items ->
+                items.map {
                     if (it.id == id) it.copy(text = trimmed, scheduledAtMs = newScheduledAtMs, failed = false) else it
                 }
-                sessionStore.saveScheduledMessages(updated)
             }
-            ScheduledMessageWorker.enqueue(app, id, newScheduledAtMs)
+            ScheduledMessageWorker.enqueue(app, id, newScheduledAtMs, ScheduledWorkTrigger.USER_CHANGE)
         }
     }
 
     fun cancelScheduledMessage(id: String) {
         viewModelScope.launch {
-            productivityStoreMutex.withLock {
-                sessionStore.saveScheduledMessages(sessionStore.loadScheduledMessages().filterNot { it.id == id })
-            }
+            sessionStore.updateScheduledMessages { items -> items.filterNot { it.id == id } }
             ScheduledMessageWorker.cancel(app, id)
         }
     }
@@ -1206,18 +1201,14 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
                 previewText = previewText,
                 remindAtMs = remindAtMs,
             )
-            productivityStoreMutex.withLock {
-                sessionStore.saveReminders(sessionStore.loadReminders() + item)
-            }
+            sessionStore.updateReminders { it + item }
             ReminderWorker.enqueue(app, item.id, item.remindAtMs)
         }
     }
 
     fun cancelReminder(id: String) {
         viewModelScope.launch {
-            productivityStoreMutex.withLock {
-                sessionStore.saveReminders(sessionStore.loadReminders().filterNot { it.id == id })
-            }
+            sessionStore.updateReminders { items -> items.filterNot { it.id == id } }
             ReminderWorker.cancel(app, id)
         }
     }
@@ -1253,7 +1244,7 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun sendUriAttachment(uri: Uri, forceImage: Boolean) {
-        val (_, timeline) = attachmentTarget() ?: run {
+        val (roomId, timeline) = attachmentTarget() ?: run {
             reportChatError(ERROR_CHAT_NOT_READY)
             return
         }
@@ -1272,6 +1263,7 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
                     val input = resolver.openInputStream(uri) ?: error("Cannot open attachment")
                     input.use { inp -> tempFile.outputStream().use { out -> inp.copyTo(out) } }
                     check(tempFile.length() > 0L) { "Empty attachment" }
+                    manager.resumeSendQueue(roomId)
                     if (forceImage || mimeType.startsWith("image/")) {
                         manager.sendImageFile(timeline, tempFile, mimeType)
                     } else {
@@ -1289,7 +1281,7 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun sendVoiceNote(file: File, durationMs: Long) {
-        val (_, timeline) = attachmentTarget() ?: run {
+        val (roomId, timeline) = attachmentTarget() ?: run {
             reportChatError("Nota vocale non inviata: ${ERROR_CHAT_NOT_READY.replaceFirstChar { it.lowercase() }}")
             viewModelScope.launch(Dispatchers.IO) { file.delete() }
             return
@@ -1298,6 +1290,7 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     check(file.exists() && file.length() > 0L) { "Empty voice note" }
+                    manager.resumeSendQueue(roomId)
                     manager.sendAudioFile(timeline, file, "audio/mp4", durationMs)
                 }
             }
