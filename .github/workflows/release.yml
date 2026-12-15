@@ -12,7 +12,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
@@ -26,12 +26,13 @@ jobs:
         shell: bash
         run: |
           git init --object-format=sha256 .
-          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
-          git fetch --depth=1 origin "refs/tags/${RELEASE_TAG}"
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${{ github.token }}" | base64 | tr -d '\n')"
+          git -c "http.extraheader=${AUTH_HEADER}" fetch --depth=1 origin "refs/tags/${RELEASE_TAG}"
           git checkout FETCH_HEAD
 
       - name: Set up .NET 8
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: "8.0.x"
 
@@ -77,7 +78,7 @@ jobs:
           Compress-Archive -Path windows/publish/win-x64/* -DestinationPath "release-out/Confluo-$version-Windows-x64.zip" -Force
 
       - name: Upload Windows artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-windows
           path: |
@@ -105,8 +106,9 @@ jobs:
       - name: Checkout tag
         run: |
           git init --object-format=sha256 .
-          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
-          git fetch --depth=1 origin "refs/tags/${RELEASE_TAG}"
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${{ github.token }}" | base64 | tr -d '\n')"
+          git -c "http.extraheader=${AUTH_HEADER}" fetch --depth=1 origin "refs/tags/${RELEASE_TAG}"
           git checkout FETCH_HEAD
 
       - name: Install build and packaging dependencies
@@ -141,8 +143,11 @@ jobs:
       - name: Install nFPM
         run: |
           NFPM_VERSION="2.41.2"
-          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz" \
-            | sudo tar -xz -C /usr/local/bin nfpm
+          NFPM_SHA256="e763ba82cc844c0084b66a386ccaff801b3e655a5bb20d222c3329880ff2e958"
+          curl -fsSL -o /tmp/nfpm.tar.gz "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz"
+          echo "${NFPM_SHA256}  /tmp/nfpm.tar.gz" | sha256sum -c -
+          sudo tar -xz -C /usr/local/bin -f /tmp/nfpm.tar.gz nfpm
+          rm -f /tmp/nfpm.tar.gz
           nfpm --version
 
       - name: Build .deb, .rpm, and Arch .pkg.tar.zst packages
@@ -176,7 +181,7 @@ jobs:
           echo "license_sha256=${LICENSE_SHA256}" >> "$GITHUB_OUTPUT"
 
       - name: Upload Linux artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-linux
           path: |
@@ -194,8 +199,9 @@ jobs:
       - name: Checkout tag
         run: |
           git init --object-format=sha256 .
-          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
-          git fetch --depth=1 origin "refs/tags/${RELEASE_TAG}"
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${{ github.token }}" | base64 | tr -d '\n')"
+          git -c "http.extraheader=${AUTH_HEADER}" fetch --depth=1 origin "refs/tags/${RELEASE_TAG}"
           git checkout FETCH_HEAD
 
       - name: Install XcodeGen
@@ -245,7 +251,7 @@ jobs:
             "release-out/Confluo-${VERSION}-macOS-arm64.dmg"
 
       - name: Upload macOS artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-macos
           path: release-out/Confluo-*-macOS-arm64.dmg
@@ -255,9 +261,11 @@ jobs:
     name: Attach assets and checksums to GitHub Release
     runs-on: ubuntu-24.04
     needs: [windows, linux, macos]
+    permissions:
+      contents: write
     steps:
       - name: Download all release artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: dist
           merge-multiple: true
@@ -308,7 +316,8 @@ jobs:
           GITHUB_REPO: ${{ github.repository }}
         run: |
           git init --object-format=sha256 .
-          git fetch --depth=1 "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPO}.git" "refs/tags/${TAG}"
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 | tr -d '\n')"
+          git -c "http.extraheader=${AUTH_HEADER}" fetch --depth=1 "https://github.com/${GITHUB_REPO}.git" "refs/tags/${TAG}"
           git checkout FETCH_HEAD
 
       - name: Configure SSH for AUR
