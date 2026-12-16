@@ -111,27 +111,6 @@ class ImageSendPlanningTest {
     }
 
     @Test
-    fun reencodedFileNamePrefixesWhenJpegNameCollidesWithSource() {
-        assertEquals("sent_a.jpg", reencodedFileName("a.jpg"))
-    }
-
-    @Test
-    fun reencodedFileNameReplacesOtherExtensions() {
-        assertEquals("a.jpg", reencodedFileName("a.png"))
-        assertEquals("a.jpg", reencodedFileName("a.jpeg"))
-    }
-
-    @Test
-    fun reencodedFileNameAppendsExtensionWhenMissing() {
-        assertEquals("a.jpg", reencodedFileName("a"))
-    }
-
-    @Test
-    fun reencodedFileNameKeepsLeadingDotName() {
-        assertEquals(".hidden.jpg", reencodedFileName(".hidden"))
-    }
-
-    @Test
     fun sourceFitsBoundsWhenNothingWasSampledOrScaled() {
         assertTrue(sourceFitsBounds(1, 800, 600, 800, 600))
     }

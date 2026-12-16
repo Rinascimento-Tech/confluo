@@ -6,10 +6,11 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.util.Log
+import androidx.core.graphics.createBitmap
 import java.io.File
 
 private const val LOG_TAG = "ConfluoMatrix"
-private const val JPEG_MIME_TYPE = "image/jpeg"
+private const val REENCODED_DIRECTORY_NAME = "reencoded"
 
 internal data class PreparedImage(
     val file: File,
@@ -69,7 +70,7 @@ private fun reencodeImage(
 }
 
 private fun flattenOnWhite(bitmap: Bitmap, targetWidth: Int, targetHeight: Int): Bitmap {
-    val flattened = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+    val flattened = createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(flattened)
     canvas.drawColor(Color.WHITE)
     canvas.drawBitmap(
@@ -81,5 +82,8 @@ private fun flattenOnWhite(bitmap: Bitmap, targetWidth: Int, targetHeight: Int):
     return flattened
 }
 
-private fun reencodedOutputFile(source: File): File =
-    File(source.parentFile, reencodedFileName(source.name))
+private fun reencodedOutputFile(source: File): File {
+    val outputDirectory = File(source.parentFile, REENCODED_DIRECTORY_NAME)
+    outputDirectory.mkdirs()
+    return File(outputDirectory, jpegFileName(source.name))
+}

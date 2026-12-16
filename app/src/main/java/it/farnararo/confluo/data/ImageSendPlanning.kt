@@ -4,7 +4,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 private const val GIF_MIME_TYPE = "image/gif"
-private const val JPEG_MIME_TYPE = "image/jpeg"
+internal const val JPEG_MIME_TYPE = "image/jpeg"
 
 internal fun shouldReencodeImage(sourceMimeType: String?, quality: PhotoSendQuality): Boolean {
     if (quality == PhotoSendQuality.ORIGINAL) return false
@@ -28,11 +28,6 @@ internal fun jpegFileName(fileName: String): String {
     val extensionIndex = fileName.lastIndexOf('.')
     val baseName = if (extensionIndex > 0) fileName.substring(0, extensionIndex) else fileName
     return "$baseName.jpg"
-}
-
-internal fun reencodedFileName(sourceName: String): String {
-    val jpegName = jpegFileName(sourceName)
-    return if (jpegName == sourceName) "sent_$jpegName" else jpegName
 }
 
 internal fun sourceFitsBounds(

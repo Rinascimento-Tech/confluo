@@ -192,7 +192,7 @@ fun ChatScreen(
     reachedTimelineStart: Boolean = false,
     /** Returns false when the message was not queued; the callback receives the text of a later failure. */
     onSendMessage: (text: String, onFailed: (String) -> Unit) -> Boolean,
-    photoSendQuality: PhotoSendQuality = PhotoSendQuality.HD,
+    photoSendQuality: PhotoSendQuality,
     onSendImage: (Uri, PhotoSendQuality) -> Unit,
     onSendFile: (Uri) -> Unit,
     onSendVoiceNote: (File, Long) -> Unit,

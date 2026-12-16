@@ -4,8 +4,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
-import android.media.ExifInterface
 import android.os.Build
+import androidx.annotation.RequiresApi
+import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import kotlin.math.max
 
@@ -18,6 +19,7 @@ internal fun decodeOrientedBitmap(source: File, maxLongEdgePx: Int): DecodedBitm
         decodeWithBitmapFactory(source, maxLongEdgePx)
     }
 
+@RequiresApi(Build.VERSION_CODES.P)
 private fun decodeWithImageDecoder(source: File, maxLongEdgePx: Int): DecodedBitmap {
     var appliedSampleSize = 1
     val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(source)) { decoder, info, _ ->

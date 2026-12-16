@@ -59,6 +59,7 @@ import it.farnararo.confluo.data.SttSettings
 import it.farnararo.confluo.data.ThemeMode
 import it.farnararo.confluo.model.AutoArchiveRule
 import it.farnararo.confluo.model.SyncStatus
+import it.farnararo.confluo.ui.components.PhotoSendQualityChips
 import it.farnararo.confluo.ui.theme.ConfluoBackground
 import it.farnararo.confluo.ui.theme.ConfluoError
 import it.farnararo.confluo.ui.theme.ConfluoOnPrimary
@@ -67,7 +68,6 @@ import it.farnararo.confluo.ui.theme.ConfluoSuccess
 import it.farnararo.confluo.ui.theme.ConfluoSurface
 import it.farnararo.confluo.ui.theme.ConfluoSurfaceElevated
 import it.farnararo.confluo.ui.theme.ConfluoTextPrimary
-import it.farnararo.confluo.ui.components.PhotoSendQualityChips
 import it.farnararo.confluo.ui.theme.ConfluoTextSecondary
 import java.net.URLEncoder
 
