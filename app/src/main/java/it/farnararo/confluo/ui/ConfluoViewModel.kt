@@ -13,11 +13,13 @@ import it.farnararo.confluo.data.AppLockTimeout
 import it.farnararo.confluo.data.IncognitoPolicy
 import it.farnararo.confluo.data.IncognitoSettings
 import it.farnararo.confluo.data.MentionCandidate
+import it.farnararo.confluo.data.PhotoSendQuality
 import it.farnararo.confluo.data.PushSettings
 import it.farnararo.confluo.data.SttClient
 import it.farnararo.confluo.data.SttSettings
 import it.farnararo.confluo.data.ThemeMode
 import it.farnararo.confluo.data.TimelineSession
+import it.farnararo.confluo.data.prepareImageForSend
 import it.farnararo.confluo.model.AutoArchivePolicy
 import it.farnararo.confluo.model.AutoArchiveRule
 import it.farnararo.confluo.model.BookmarkedMessage
@@ -188,6 +190,8 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AutoArchiveRule.OFF)
     val themeMode: StateFlow<ThemeMode> = sessionStore.themeModeFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ThemeMode.SYSTEM)
+    val photoSendQuality: StateFlow<PhotoSendQuality> = sessionStore.photoSendQualityFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PhotoSendQuality.HD)
     val scheduledMessages: StateFlow<List<ScheduledMessage>> = sessionStore.scheduledMessagesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val reminders: StateFlow<List<ChatReminder>> = sessionStore.remindersFlow
@@ -1081,6 +1085,12 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun setPhotoSendQuality(quality: PhotoSendQuality) {
+        viewModelScope.launch {
+            sessionStore.setPhotoSendQuality(quality)
+        }
+    }
+
     fun saveSttSettings(autoTranscribe: Boolean, baseUrl: String) {
         viewModelScope.launch {
             sessionStore.saveSttSettings(autoTranscribe, baseUrl)
@@ -1244,15 +1254,15 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun sendImageFromUri(uri: Uri) {
-        sendUriAttachment(uri, forceImage = true)
+    fun sendImageFromUri(uri: Uri, quality: PhotoSendQuality = photoSendQuality.value) {
+        sendUriAttachment(uri, forceImage = true, quality = quality)
     }
 
     fun sendFileFromUri(uri: Uri) {
-        sendUriAttachment(uri, forceImage = false)
+        sendUriAttachment(uri, forceImage = false, quality = PhotoSendQuality.ORIGINAL)
     }
 
-    private fun sendUriAttachment(uri: Uri, forceImage: Boolean) {
+    private fun sendUriAttachment(uri: Uri, forceImage: Boolean, quality: PhotoSendQuality) {
         val (_, timeline) = attachmentTarget() ?: run {
             reportChatError(ERROR_CHAT_NOT_READY)
             return
@@ -1273,7 +1283,8 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
                     input.use { inp -> tempFile.outputStream().use { out -> inp.copyTo(out) } }
                     check(tempFile.length() > 0L) { "Empty attachment" }
                     if (forceImage || mimeType.startsWith("image/")) {
-                        manager.sendImageFile(timeline, tempFile, mimeType)
+                        val prepared = prepareImageForSend(tempFile, mimeType, quality)
+                        manager.sendImageFile(timeline, prepared.file, prepared.mimeType, prepared.width, prepared.height)
                     } else {
                         manager.sendGenericFile(timeline, tempFile, mimeType)
                     }

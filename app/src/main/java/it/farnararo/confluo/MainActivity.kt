@@ -634,7 +634,7 @@ private fun ConfluoRootContent(
                 isPaginatingHistory = isPaginatingHistory,
                 reachedTimelineStart = reachedTimelineStart,
                 onSendMessage = { text, onFailed -> vm.sendMessage(text, onFailed) },
-                onSendImage = vm::sendImageFromUri,
+                onSendImage = { uri -> vm.sendImageFromUri(uri) },
                 onSendFile = vm::sendFileFromUri,
                 onSendVoiceNote = vm::sendVoiceNote,
                 onReplyTo = vm::setReplyingTo,
