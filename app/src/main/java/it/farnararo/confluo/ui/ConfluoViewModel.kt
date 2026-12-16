@@ -1254,7 +1254,7 @@ class ConfluoViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun sendImageFromUri(uri: Uri, quality: PhotoSendQuality = photoSendQuality.value) {
+    fun sendImageFromUri(uri: Uri, quality: PhotoSendQuality) {
         sendUriAttachment(uri, forceImage = true, quality = quality)
     }
 

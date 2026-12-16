@@ -451,6 +451,7 @@ private fun ConfluoRootContent(
     val pushSettings by vm.pushSettings.collectAsState()
     val incognitoSettings by vm.incognitoSettings.collectAsState()
     val sttSettings by vm.sttSettings.collectAsState()
+    val photoSendQuality by vm.photoSendQuality.collectAsState()
     val transcriptions by vm.transcriptions.collectAsState()
     val transcribingEventIds by vm.transcribingEventIds.collectAsState()
     val transcriptionErrors by vm.transcriptionErrors.collectAsState()
@@ -634,7 +635,8 @@ private fun ConfluoRootContent(
                 isPaginatingHistory = isPaginatingHistory,
                 reachedTimelineStart = reachedTimelineStart,
                 onSendMessage = { text, onFailed -> vm.sendMessage(text, onFailed) },
-                onSendImage = { uri -> vm.sendImageFromUri(uri) },
+                photoSendQuality = photoSendQuality,
+                onSendImage = vm::sendImageFromUri,
                 onSendFile = vm::sendFileFromUri,
                 onSendVoiceNote = vm::sendVoiceNote,
                 onReplyTo = vm::setReplyingTo,
@@ -764,6 +766,8 @@ private fun ConfluoRootContent(
                 onSelectAutoArchiveRule = vm::setAutoArchiveRule,
                 themeMode = themeMode,
                 onSelectThemeMode = vm::setThemeMode,
+                photoSendQuality = photoSendQuality,
+                onSelectPhotoSendQuality = vm::setPhotoSendQuality,
                 sttSettings = sttSettings,
                 onSaveSttSettings = vm::saveSttSettings,
                 onRecoverEncryption = vm::recoverEncryption,
