@@ -109,4 +109,40 @@ class ImageSendPlanningTest {
         assertFalse(preferSourceOverReencoded("image/png", true, 1000, 2000))
         assertFalse(preferSourceOverReencoded(null, true, 1000, 2000))
     }
+
+    @Test
+    fun reencodedFileNamePrefixesWhenJpegNameCollidesWithSource() {
+        assertEquals("sent_a.jpg", reencodedFileName("a.jpg"))
+    }
+
+    @Test
+    fun reencodedFileNameReplacesOtherExtensions() {
+        assertEquals("a.jpg", reencodedFileName("a.png"))
+        assertEquals("a.jpg", reencodedFileName("a.jpeg"))
+    }
+
+    @Test
+    fun reencodedFileNameAppendsExtensionWhenMissing() {
+        assertEquals("a.jpg", reencodedFileName("a"))
+    }
+
+    @Test
+    fun reencodedFileNameKeepsLeadingDotName() {
+        assertEquals(".hidden.jpg", reencodedFileName(".hidden"))
+    }
+
+    @Test
+    fun sourceFitsBoundsWhenNothingWasSampledOrScaled() {
+        assertTrue(sourceFitsBounds(1, 800, 600, 800, 600))
+    }
+
+    @Test
+    fun sourceDoesNotFitBoundsWhenSampled() {
+        assertFalse(sourceFitsBounds(2, 800, 600, 800, 600))
+    }
+
+    @Test
+    fun sourceDoesNotFitBoundsWhenScaled() {
+        assertFalse(sourceFitsBounds(1, 2000, 1000, 1600, 800))
+    }
 }

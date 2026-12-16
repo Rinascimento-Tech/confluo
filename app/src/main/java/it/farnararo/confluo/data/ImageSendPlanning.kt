@@ -30,6 +30,19 @@ internal fun jpegFileName(fileName: String): String {
     return "$baseName.jpg"
 }
 
+internal fun reencodedFileName(sourceName: String): String {
+    val jpegName = jpegFileName(sourceName)
+    return if (jpegName == sourceName) "sent_$jpegName" else jpegName
+}
+
+internal fun sourceFitsBounds(
+    sampleSize: Int,
+    decodedWidth: Int,
+    decodedHeight: Int,
+    targetWidth: Int,
+    targetHeight: Int,
+): Boolean = sampleSize == 1 && decodedWidth == targetWidth && decodedHeight == targetHeight
+
 internal fun preferSourceOverReencoded(
     sourceMimeType: String?,
     sourceFitsBounds: Boolean,

@@ -10,7 +10,6 @@ import java.io.File
 
 private const val LOG_TAG = "ConfluoMatrix"
 private const val JPEG_MIME_TYPE = "image/jpeg"
-private const val REENCODED_FILE_PREFIX = "sent_"
 
 internal data class PreparedImage(
     val file: File,
@@ -49,8 +48,11 @@ private fun reencodeImage(
     val decodedWidth = decodedBitmap.width
     val decodedHeight = decodedBitmap.height
     val (targetWidth, targetHeight) = targetImageDimensions(decodedWidth, decodedHeight, maxLongEdgePx)
-    val flattened = flattenOnWhite(decodedBitmap, targetWidth, targetHeight)
-    decodedBitmap.recycle()
+    val flattened = try {
+        flattenOnWhite(decodedBitmap, targetWidth, targetHeight)
+    } finally {
+        decodedBitmap.recycle()
+    }
     try {
         output.outputStream().use { stream ->
             check(flattened.compress(Bitmap.CompressFormat.JPEG, jpegQuality, stream)) { "JPEG encoding failed" }
@@ -58,8 +60,8 @@ private fun reencodeImage(
     } finally {
         flattened.recycle()
     }
-    val sourceFitsBounds = decoded.sampleSize == 1 && targetWidth == decodedWidth && targetHeight == decodedHeight
-    if (preferSourceOverReencoded(sourceMimeType, sourceFitsBounds, source.length(), output.length())) {
+    val fitsBounds = sourceFitsBounds(decoded.sampleSize, decodedWidth, decodedHeight, targetWidth, targetHeight)
+    if (preferSourceOverReencoded(sourceMimeType, fitsBounds, source.length(), output.length())) {
         output.delete()
         return PreparedImage(source, sourceMimeType, decodedWidth, decodedHeight)
     }
@@ -79,8 +81,5 @@ private fun flattenOnWhite(bitmap: Bitmap, targetWidth: Int, targetHeight: Int):
     return flattened
 }
 
-private fun reencodedOutputFile(source: File): File {
-    val jpegName = jpegFileName(source.name)
-    val outputName = if (jpegName == source.name) REENCODED_FILE_PREFIX + jpegName else jpegName
-    return File(source.parentFile, outputName)
-}
+private fun reencodedOutputFile(source: File): File =
+    File(source.parentFile, reencodedFileName(source.name))
