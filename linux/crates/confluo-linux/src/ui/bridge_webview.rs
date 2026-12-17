@@ -161,7 +161,7 @@ pub fn open_bridge_login_webview(
     if let Some(callback) = on_captured_payload {
         let captured = Rc::new(Cell::new(false));
         let session_ref = session.clone();
-        let win_ref = win.clone();
+        let win_weak = win.downgrade();
         webview.connect_load_changed(move |wv, event| {
             if event != webkit6::LoadEvent::Finished || captured.get() {
                 return;
@@ -173,7 +173,7 @@ pub fn open_bridge_login_webview(
             };
             let captured_inner = captured.clone();
             let callback_inner = callback.clone();
-            let win_inner = win_ref.clone();
+            let win_inner = win_weak.clone();
             let uri_for_cb = uri_str.clone();
             cookie_mgr.cookies(&uri_str, gtk4::gio::Cancellable::NONE, move |res| {
                 if captured_inner.get() {
@@ -192,7 +192,9 @@ pub fn open_bridge_login_webview(
                 }
                 if let Some(payload) = build_captured_login_payload(network, &uri_for_cb, &map) {
                     captured_inner.set(true);
-                    win_inner.close();
+                    if let Some(win_ref) = win_inner.upgrade() {
+                        win_ref.close();
+                    }
                     callback_inner(payload);
                 }
             });

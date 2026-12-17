@@ -588,13 +588,15 @@ impl BridgesView {
         actions.append(&submit_btn);
         body.append(&actions);
 
-        let dlg_cancel = dialog.clone();
+        let dlg_cancel = dialog.downgrade();
         cancel_btn.connect_clicked(move |_| {
-            dlg_cancel.close();
+            if let Some(dlg) = dlg_cancel.upgrade() {
+                dlg.close();
+            }
         });
 
         let view_clone = self.clone_handle();
-        let dlg_submit = dialog.clone();
+        let dlg_submit = dialog.downgrade();
         let id_ref = id_entry.clone();
         let hash_ref = hash_entry.clone();
         let err_ref = err_label.clone();
@@ -602,7 +604,9 @@ impl BridgesView {
             match validate_telegram_credentials(id_ref.text().as_str(), hash_ref.text().as_str()) {
                 Ok((api_id, api_hash)) => {
                     err_ref.set_visible(false);
-                    dlg_submit.close();
+                    if let Some(dlg) = dlg_submit.upgrade() {
+                        dlg.close();
+                    }
                     view_clone.install_profile_then_open(
                         BridgeNetwork::Telegram,
                         "telegram",
@@ -1497,10 +1501,15 @@ impl BridgesView {
                     submit_btn.set_sensitive(false);
 
                     let update_valid = {
-                        let email_e = email_entry.clone();
-                        let pass_e = pass_entry.clone();
-                        let btn = submit_btn.clone();
+                        let email_e = email_entry.downgrade();
+                        let pass_e = pass_entry.downgrade();
+                        let btn = submit_btn.downgrade();
                         move || {
+                            let (Some(email_e), Some(pass_e), Some(btn)) =
+                                (email_e.upgrade(), pass_e.upgrade(), btn.upgrade())
+                            else {
+                                return;
+                            };
                             let valid = confluo_core::email_login::is_email_login_input_valid(
                                 email_e.text().as_str(),
                                 pass_e.text().as_str(),
@@ -1675,9 +1684,13 @@ impl BridgesView {
 
                     let submit_fn = {
                         let view_c = self.clone_handle();
-                        let entry_c = entry.clone();
-                        let dd_c = dropdown.clone();
+                        let entry_c = entry.downgrade();
+                        let dd_c = dropdown.downgrade();
                         Rc::new(move || {
+                            let (Some(entry_c), Some(dd_c)) = (entry_c.upgrade(), dd_c.upgrade())
+                            else {
+                                return;
+                            };
                             let idx = dd_c.selected() as usize;
                             let dial = COMMON_DIAL_CODES
                                 .get(idx)
@@ -1782,10 +1795,13 @@ impl BridgesView {
 
                     let open_btn = gtk4::Button::with_label(&format!("Accedi a {}", network.display_name()));
                     open_btn.add_css_class("suggested-action");
-                    let win_ref = win.clone();
+                    let win_weak = win.downgrade();
                     let view_cb = self.clone_handle();
                     let url_for_btn = custom_url.clone();
                     open_btn.connect_clicked(move |_| {
+                        let Some(win_ref) = win_weak.upgrade() else {
+                            return;
+                        };
                         let v = view_cb.clone_handle();
                         open_bridge_login_webview(
                             &win_ref,
@@ -1873,8 +1889,12 @@ impl BridgesView {
 
                 let done_btn = gtk4::Button::with_label("Fatto");
                 done_btn.add_css_class("suggested-action");
-                let win_c = win.clone();
-                done_btn.connect_clicked(move |_| win_c.close());
+                let win_c = win.downgrade();
+                done_btn.connect_clicked(move |_| {
+                    if let Some(w) = win_c.upgrade() {
+                        w.close();
+                    }
+                });
                 body_box.append(&done_btn);
             }
 
@@ -1892,8 +1912,12 @@ impl BridgesView {
 
                 let done_btn = gtk4::Button::with_label("Fatto");
                 done_btn.add_css_class("suggested-action");
-                let win_c = win.clone();
-                done_btn.connect_clicked(move |_| win_c.close());
+                let win_c = win.downgrade();
+                done_btn.connect_clicked(move |_| {
+                    if let Some(w) = win_c.upgrade() {
+                        w.close();
+                    }
+                });
                 body_box.append(&done_btn);
             }
 
@@ -1907,8 +1931,12 @@ impl BridgesView {
                 row.set_homogeneous(true);
 
                 let close_btn = gtk4::Button::with_label("Chiudi");
-                let win_c = win.clone();
-                close_btn.connect_clicked(move |_| win_c.close());
+                let win_c = win.downgrade();
+                close_btn.connect_clicked(move |_| {
+                    if let Some(w) = win_c.upgrade() {
+                        w.close();
+                    }
+                });
 
                 let retry_btn = gtk4::Button::with_label("Riprova");
                 retry_btn.add_css_class("suggested-action");
@@ -1964,8 +1992,11 @@ impl BridgesView {
 
         let submit_fn = {
             let view_c = self.clone_handle();
-            let entry_c = entry.clone();
+            let entry_c = entry.downgrade();
             Rc::new(move || {
+                let Some(entry_c) = entry_c.upgrade() else {
+                    return;
+                };
                 let text = entry_c.text().trim().to_string();
                 if !text.is_empty() {
                     view_c.send_wizard_command(&text);

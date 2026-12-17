@@ -252,6 +252,14 @@ impl Default for AppData {
     }
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct SyncApplyOutcome {
+    pub notifications: Vec<(String, String, String)>,
+    pub room_list_changed: bool,
+    pub active_chat_changed: bool,
+    pub active_chat_has_new_messages: bool,
+}
+
 impl AppData {
     fn homeserver_domain(&self) -> String {
         self.credentials
@@ -262,10 +270,11 @@ impl AppData {
 
     /// Recomputes the user's own bridge ghost IDs from DM rooms and updates `is_own`
     /// retroactively on all cached timeline messages.
-    pub fn refresh_own_bridge_ghosts(&mut self) {
+    /// Returns the set of room IDs whose timeline messages changed.
+    pub fn refresh_own_bridge_ghosts(&mut self) -> HashSet<String> {
         let domain = self.homeserver_domain();
         if domain.is_empty() {
-            return;
+            return HashSet::new();
         }
         let current_user_id = self
             .credentials
@@ -343,7 +352,8 @@ impl AppData {
         detected.extend(self.confirmed_own_custom_ghosts.iter().cloned());
         self.own_bridge_ghost_ids = detected;
 
-        for msgs in self.timelines.values_mut() {
+        let mut changed_rooms = HashSet::new();
+        for (room_id, msgs) in self.timelines.iter_mut() {
             for msg in msgs.iter_mut() {
                 if !msg.is_own
                     && (self.own_bridge_ghost_ids.contains(&msg.sender_id)
@@ -354,9 +364,11 @@ impl AppData {
                         ))
                 {
                     msg.is_own = true;
+                    changed_rooms.insert(room_id.clone());
                 }
             }
         }
+        changed_rooms
     }
     /// Immediately clears unread state for `room_id` and suppresses stale `/sync` counts.
     pub fn mark_room_read_optimistically(&mut self, room_id: &str) {
@@ -526,9 +538,35 @@ impl AppData {
     }
 
     /// Merge an incoming `/sync` delta into the in-memory room & timeline store.
-    pub fn apply_sync_batch(&mut self, batch: SyncBatch) -> Vec<(String, String, String)> {
+    pub fn apply_sync_batch(&mut self, batch: SyncBatch) -> SyncApplyOutcome {
+        let active_member_ids: HashSet<String> = self
+            .selected_room_id
+            .as_deref()
+            .map(|sel| {
+                let mut set = HashSet::new();
+                if let Some(group_id) =
+                    confluo_core::merged_chats::extract_merged_group_id(sel)
+                {
+                    if let Some(group) =
+                        self.merged_chats.groups.iter().find(|g| g.id == group_id)
+                    {
+                        set.extend(group.room_ids.iter().cloned());
+                    }
+                }
+                set.insert(sel.to_string());
+                set
+            })
+            .unwrap_or_default();
+
+        let is_initial = !self.has_completed_initial_sync;
+        let mut room_list_changed = is_initial;
+        let mut active_chat_changed = is_initial && !active_member_ids.is_empty();
+        let mut active_chat_has_new_messages = false;
+
         for left_id in &batch.left_room_ids {
-            self.rooms.remove(left_id);
+            if self.rooms.remove(left_id).is_some() {
+                room_list_changed = true;
+            }
             self.timelines.remove(left_id);
             self.prev_batches.remove(left_id);
             self.typing_users.remove(left_id);
@@ -537,12 +575,15 @@ impl AppData {
             for set in self.hidden_leaving_room_ids.values_mut() {
                 set.remove(left_id);
             }
+            if active_member_ids.contains(left_id) {
+                active_chat_changed = true;
+            }
             if self.selected_room_id.as_deref() == Some(left_id.as_str()) {
                 self.selected_room_id = None;
+                active_chat_changed = true;
             }
         }
 
-        let is_initial = !self.has_completed_initial_sync;
         let now_instant = Instant::now();
         let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -625,6 +666,20 @@ impl AppData {
                 effective_ts,
             );
             if let Some(existing) = self.rooms.get_mut(&room_id) {
+                let before_display_name = existing.display_name.clone();
+                let before_last_message = existing.last_message.clone();
+                let before_last_ts = existing.last_timestamp_ms;
+                let before_unread = existing.unread_count;
+                let before_marked = existing.is_marked_unread;
+                let before_encrypted = existing.is_encrypted;
+                let before_pinned = existing.is_pinned;
+                let before_low_priority = existing.is_low_priority;
+                let before_network = existing.network;
+                let before_avatar = existing.avatar_url.clone();
+                let before_bot_room = existing.is_bridge_bot_room;
+                let before_wa_status = existing.is_whatsapp_status;
+                let before_joined_count = existing.joined_members_count;
+
                 if !incoming.display_name.is_empty() && incoming.display_name != room_id {
                     existing.display_name = incoming.display_name.clone();
                 }
@@ -665,12 +720,42 @@ impl AppData {
                 if incoming.joined_members_count > 0 {
                     existing.joined_members_count = incoming.joined_members_count;
                 }
+
+                if existing.display_name != before_display_name
+                    || existing.last_message != before_last_message
+                    || existing.last_timestamp_ms != before_last_ts
+                    || existing.unread_count != before_unread
+                    || existing.is_marked_unread != before_marked
+                    || existing.is_pinned != before_pinned
+                    || existing.is_low_priority != before_low_priority
+                    || existing.network != before_network
+                    || existing.avatar_url != before_avatar
+                    || existing.is_bridge_bot_room != before_bot_room
+                    || existing.is_whatsapp_status != before_wa_status
+                {
+                    room_list_changed = true;
+                }
+                if active_member_ids.contains(&room_id)
+                    && (existing.display_name != before_display_name
+                        || existing.unread_count != before_unread
+                        || existing.is_marked_unread != before_marked
+                        || existing.is_encrypted != before_encrypted
+                        || existing.network != before_network
+                        || existing.is_bridge_bot_room != before_bot_room
+                        || existing.joined_members_count != before_joined_count)
+                {
+                    active_chat_changed = true;
+                }
             } else {
                 if suppress {
                     incoming.unread_count = 0;
                     incoming.is_marked_unread = false;
                 }
                 self.rooms.insert(room_id.clone(), incoming);
+                room_list_changed = true;
+                if active_member_ids.contains(&room_id) {
+                    active_chat_changed = true;
+                }
             }
 
             if !is_initial {
@@ -727,21 +812,34 @@ impl AppData {
                     }
                 }
             }
+            let is_active_room = active_member_ids.contains(&room_id);
             let entry = self.timelines.entry(room_id).or_default();
             for msg in new_msgs.drain(..) {
                 if let Some(existing) = entry
                     .iter_mut()
                     .find(|m| m.event_id.is_some() && m.event_id == msg.event_id)
                 {
-                    *existing = msg;
+                    if *existing != msg {
+                        *existing = msg;
+                        if is_active_room {
+                            active_chat_changed = true;
+                        }
+                    }
                 } else {
                     entry.push(msg);
+                    if is_active_room {
+                        active_chat_changed = true;
+                        active_chat_has_new_messages = true;
+                    }
                 }
             }
             entry.sort_by_key(|m| m.timestamp_ms);
         }
 
-        self.refresh_own_bridge_ghosts();
+        let ghost_changed_rooms = self.refresh_own_bridge_ghosts();
+        if ghost_changed_rooms.iter().any(|rid| active_member_ids.contains(rid)) {
+            active_chat_changed = true;
+        }
 
         // Clear unread_count when the latest message in a room is from our own bridge ghost.
         for (room_id, room) in self.rooms.iter_mut() {
@@ -754,6 +852,10 @@ impl AppData {
                     .unwrap_or(false)
             {
                 room.unread_count = 0;
+                room_list_changed = true;
+                if active_member_ids.contains(room_id) {
+                    active_chat_changed = true;
+                }
             }
         }
 
@@ -783,7 +885,18 @@ impl AppData {
         }
 
         for (room_id, users) in batch.typing_users {
-            self.typing_users.insert(room_id, users);
+            let changed = self
+                .typing_users
+                .get(&room_id)
+                .map(Vec::as_slice)
+                .unwrap_or(&[])
+                != users.as_slice();
+            if changed {
+                if active_member_ids.contains(&room_id) {
+                    active_chat_changed = true;
+                }
+                self.typing_users.insert(room_id, users);
+            }
         }
 
         for (room_id, entries) in batch.read_receipt_events {
@@ -793,7 +906,13 @@ impl AppData {
                 .extend(entries);
         }
 
-        self.apply_all_read_receipts();
+        let receipt_changed_rooms = self.apply_all_read_receipts();
+        if receipt_changed_rooms
+            .iter()
+            .any(|rid| active_member_ids.contains(rid))
+        {
+            active_chat_changed = true;
+        }
 
         if let Some(remote_merged) = batch.merged_chats_payload {
             let reconciled = confluo_core::merged_chats::reconcile_merged_payloads(
@@ -806,10 +925,19 @@ impl AppData {
                     &Self::merged_chats_path(),
                     &self.merged_chats,
                 );
+                room_list_changed = true;
+                if !active_member_ids.is_empty() {
+                    active_chat_changed = true;
+                }
             }
         }
 
-        notifications
+        SyncApplyOutcome {
+            notifications,
+            room_list_changed,
+            active_chat_changed,
+            active_chat_has_new_messages,
+        }
     }
 
     pub fn merged_chats_path() -> std::path::PathBuf {
@@ -918,9 +1046,9 @@ impl AppData {
         )
     }
 
-    pub fn apply_read_receipts_for_room(&mut self, room_id: &str) {
+    pub fn apply_read_receipts_for_room(&mut self, room_id: &str) -> bool {
         let Some(entries) = self.read_receipt_events_by_room.get(room_id) else {
-            return;
+            return false;
         };
         let filtered: HashSet<String> = entries
             .iter()
@@ -928,18 +1056,28 @@ impl AppData {
             .map(|(event_id, _)| event_id.clone())
             .collect();
         if filtered.is_empty() {
-            return;
+            return false;
         }
         if let Some(messages) = self.timelines.get_mut(room_id) {
+            let before: Vec<bool> = messages.iter().map(|m| m.is_read_by_others).collect();
             confluo_core::receipts::apply_read_receipts(messages, &filtered);
+            return messages
+                .iter()
+                .zip(before.iter())
+                .any(|(m, &was_read)| m.is_read_by_others != was_read);
         }
+        false
     }
 
-    pub fn apply_all_read_receipts(&mut self) {
+    pub fn apply_all_read_receipts(&mut self) -> HashSet<String> {
         let room_ids: Vec<String> = self.read_receipt_events_by_room.keys().cloned().collect();
+        let mut changed = HashSet::new();
         for room_id in room_ids {
-            self.apply_read_receipts_for_room(&room_id);
+            if self.apply_read_receipts_for_room(&room_id) {
+                changed.insert(room_id);
+            }
         }
+        changed
     }
 }
 
@@ -1043,48 +1181,58 @@ mod tests {
         let mut data = AppData::default();
 
         // 1. Initial sync never fires notifications.
-        let initial_notifs = data.apply_sync_batch(SyncBatch {
-            rooms: vec![sample_room("!r1", BridgeNetwork::WhatsApp, 3, now_ms)],
-            ..Default::default()
-        });
+        let initial_notifs = data
+            .apply_sync_batch(SyncBatch {
+                rooms: vec![sample_room("!r1", BridgeNetwork::WhatsApp, 3, now_ms)],
+                ..Default::default()
+            })
+            .notifications;
         assert!(initial_notifs.is_empty());
         assert!(data.has_completed_initial_sync);
 
         // 2. Old backfill message (>5m ago) is silent.
         let old_ts = now_ms - 10 * 60 * 1000;
-        let stale_notifs = data.apply_sync_batch(SyncBatch {
-            rooms: vec![sample_room("!r2", BridgeNetwork::Telegram, 1, old_ts)],
-            ..Default::default()
-        });
+        let stale_notifs = data
+            .apply_sync_batch(SyncBatch {
+                rooms: vec![sample_room("!r2", BridgeNetwork::Telegram, 1, old_ts)],
+                ..Default::default()
+            })
+            .notifications;
         assert!(stale_notifs.is_empty());
 
         // 3. Newly linked bridge actively syncing is silent.
         data.mark_bridge_syncing(BridgeNetwork::WhatsApp);
-        let bridge_sync_notifs = data.apply_sync_batch(SyncBatch {
-            rooms: vec![sample_room("!r3", BridgeNetwork::WhatsApp, 2, now_ms)],
-            ..Default::default()
-        });
+        let bridge_sync_notifs = data
+            .apply_sync_batch(SyncBatch {
+                rooms: vec![sample_room("!r3", BridgeNetwork::WhatsApp, 2, now_ms)],
+                ..Default::default()
+            })
+            .notifications;
         assert!(bridge_sync_notifs.is_empty());
         assert!(data.is_network_syncing(BridgeNetwork::WhatsApp));
 
         // 4. Single real-time message on a settled network notifies normally.
-        let live_notifs = data.apply_sync_batch(SyncBatch {
-            rooms: vec![sample_room("!r4", BridgeNetwork::Matrix, 1, now_ms)],
-            ..Default::default()
-        });
+        let live_notifs = data
+            .apply_sync_batch(SyncBatch {
+                rooms: vec![sample_room("!r4", BridgeNetwork::Matrix, 1, now_ms)],
+                ..Default::default()
+            })
+            .notifications;
         assert_eq!(live_notifs.len(), 1);
         assert_eq!(live_notifs[0].0, "!r4");
 
         // 5. Burst >3 real-time rooms in one batch collapses to 1 summary notification.
-        let burst_notifs = data.apply_sync_batch(SyncBatch {
-            rooms: vec![
-                sample_room("!b1", BridgeNetwork::Matrix, 1, now_ms),
-                sample_room("!b2", BridgeNetwork::Matrix, 1, now_ms),
-                sample_room("!b3", BridgeNetwork::Matrix, 1, now_ms),
-                sample_room("!b4", BridgeNetwork::Matrix, 1, now_ms),
-            ],
-            ..Default::default()
-        });
+        let burst_notifs = data
+            .apply_sync_batch(SyncBatch {
+                rooms: vec![
+                    sample_room("!b1", BridgeNetwork::Matrix, 1, now_ms),
+                    sample_room("!b2", BridgeNetwork::Matrix, 1, now_ms),
+                    sample_room("!b3", BridgeNetwork::Matrix, 1, now_ms),
+                    sample_room("!b4", BridgeNetwork::Matrix, 1, now_ms),
+                ],
+                ..Default::default()
+            })
+            .notifications;
         assert_eq!(burst_notifs.len(), 1);
         assert_eq!(burst_notifs[0].0, "confluo-batch");
     }
@@ -1252,5 +1400,103 @@ mod tests {
         let (removed, _) = data.clear_network_chats(BridgeNetwork::Instagram);
         assert_eq!(removed, vec!["!ig_chat".to_string()]);
         assert!(data.rooms.contains_key("!ig_bot"));
+    }
+
+    #[test]
+    fn sync_batch_outcome_skips_redundant_renders() {
+        let mut data = AppData::default();
+        let r1 = sample_room("!r1", BridgeNetwork::WhatsApp, 0, 1_000);
+        let r2 = sample_room("!r2", BridgeNetwork::Telegram, 0, 1_000);
+
+        let initial = data.apply_sync_batch(SyncBatch {
+            rooms: vec![r1.clone(), r2.clone()],
+            ..Default::default()
+        });
+        assert!(initial.room_list_changed);
+        assert!(!initial.active_chat_changed);
+
+        data.selected_room_id = Some("!r1".to_string());
+
+        // Empty long-poll sync batch should not trigger any UI rebuild.
+        let empty = data.apply_sync_batch(SyncBatch::default());
+        assert!(!empty.room_list_changed);
+        assert!(!empty.active_chat_changed);
+        assert!(!empty.active_chat_has_new_messages);
+
+        // Identical room metadata with no changes should not trigger any UI rebuild.
+        let noop_room = data.apply_sync_batch(SyncBatch {
+            rooms: vec![r1.clone()],
+            ..Default::default()
+        });
+        assert!(!noop_room.room_list_changed);
+        assert!(!noop_room.active_chat_changed);
+
+        // Activity in a non-selected room updates room list but not the active chat.
+        let mut r2_updated = r2.clone();
+        r2_updated.last_message = "Nuovo messaggio".to_string();
+        r2_updated.last_timestamp_ms = 2_000;
+        r2_updated.unread_count = 1;
+        let other_room = data.apply_sync_batch(SyncBatch {
+            rooms: vec![r2_updated],
+            ..Default::default()
+        });
+        assert!(other_room.room_list_changed);
+        assert!(!other_room.active_chat_changed);
+        assert!(!other_room.active_chat_has_new_messages);
+
+        // Typing indicator on the active room updates active chat without scrolling or rebuilding room list.
+        let mut typing = HashMap::new();
+        typing.insert("!r1".to_string(), vec!["Alice".to_string()]);
+        let typing_start = data.apply_sync_batch(SyncBatch {
+            typing_users: typing.clone(),
+            ..Default::default()
+        });
+        assert!(!typing_start.room_list_changed);
+        assert!(typing_start.active_chat_changed);
+        assert!(!typing_start.active_chat_has_new_messages);
+
+        // Repeated identical typing event is a no-op.
+        let typing_same = data.apply_sync_batch(SyncBatch {
+            typing_users: typing,
+            ..Default::default()
+        });
+        assert!(!typing_same.room_list_changed);
+        assert!(!typing_same.active_chat_changed);
+
+        // New timeline message in the active room marks active_chat_has_new_messages.
+        let mut timelines = HashMap::new();
+        timelines.insert(
+            "!r1".to_string(),
+            vec![ChatMessage {
+                id: "ev1".to_string(),
+                event_id: Some("$ev1".to_string()),
+                room_id: "!r1".to_string(),
+                sender_id: "@alice:example.com".to_string(),
+                sender_name: "Alice".to_string(),
+                sender_avatar_url: None,
+                body: "Ciao!".to_string(),
+                timestamp_ms: 3_000,
+                is_own: false,
+                kind: confluo_core::MessageKind::Text,
+                media_url: None,
+                filename: None,
+                mime_type: None,
+                is_edited: false,
+                reply_to_event_id: None,
+                reply_to_sender: None,
+                reply_to_body: None,
+                reactions: Vec::new(),
+                send_status: confluo_core::SendStatus::Sent,
+                is_read_by_others: false,
+                network: Some(BridgeNetwork::WhatsApp),
+            }],
+        );
+        let new_msg = data.apply_sync_batch(SyncBatch {
+            timelines,
+            ..Default::default()
+        });
+        assert!(!new_msg.room_list_changed);
+        assert!(new_msg.active_chat_changed);
+        assert!(new_msg.active_chat_has_new_messages);
     }
 }
