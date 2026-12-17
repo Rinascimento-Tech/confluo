@@ -863,9 +863,9 @@ impl MainWindow {
                 self.settings_view.refresh(&self.ctx);
             }
             UiEvent::SyncBatchReceived(batch) => {
-                let (notifications, notify_enabled, orphan_cleanups) = {
+                let (outcome, notify_enabled, orphan_cleanups) = {
                     let mut data = self.ctx.data.lock().unwrap();
-                    let notifs = data.apply_sync_batch(batch);
+                    let outcome = data.apply_sync_batch(batch);
                     let mut cleanups = Vec::new();
                     for net in data.networks_with_orphaned_logout_chats() {
                         data.disconnected_networks.insert(net);
@@ -876,8 +876,9 @@ impl MainWindow {
                             }
                         }
                     }
-                    (notifs, data.settings.notifications_enabled, cleanups)
+                    (outcome, data.settings.notifications_enabled, cleanups)
                 };
+                let had_orphan_cleanups = !orphan_cleanups.is_empty();
                 for (net, rooms_to_leave, cleanup_gen, creds, gen) in orphan_cleanups {
                     let ctx_bg = self.ctx.clone();
                     self.ctx.runtime.spawn(async move {
@@ -905,12 +906,16 @@ impl MainWindow {
                         }
                     });
                 }
-                self.render_room_list();
-                self.render_active_chat();
+                if outcome.room_list_changed || had_orphan_cleanups {
+                    self.render_room_list();
+                }
+                if outcome.active_chat_changed || had_orphan_cleanups {
+                    self.render_active_chat_with_scroll(outcome.active_chat_has_new_messages);
+                }
                 self.bridges_view.on_sync_updated();
                 self.update_sync_banner();
                 if notify_enabled {
-                    for (room_id, title, body) in notifications {
+                    for (room_id, title, body) in outcome.notifications {
                         let notif = gio::Notification::new(&title);
                         notif.set_body(Some(&body));
                         app.send_notification(Some(&room_id), &notif);
@@ -1445,9 +1450,11 @@ impl MainWindow {
         let click_right = gtk4::GestureClick::builder().button(3).build();
         let mw_ctx = self.clone();
         let room_clone = room.clone();
-        let row_ref = row.clone();
+        let row_weak = row.downgrade();
         click_right.connect_pressed(move |_, _, x, y| {
-            mw_ctx.show_room_context_popover(&row_ref, &room_clone, x as i32, y as i32);
+            if let Some(row_ref) = row_weak.upgrade() {
+                mw_ctx.show_room_context_popover(&row_ref, &room_clone, x as i32, y as i32);
+            }
         });
         row.add_controller(click_right);
 
@@ -1481,9 +1488,11 @@ impl MainWindow {
             let mw = self.clone();
             let rid = room.id.clone();
             let next = !room.is_pinned;
-            let pop = popover.clone();
+            let pop = popover.downgrade();
             pin_btn.connect_clicked(move |_| {
-                pop.popdown();
+                if let Some(pop) = pop.upgrade() {
+                    pop.popdown();
+                }
                 mw.toggle_room_tag(&rid, "m.favourite", next);
             });
         }
@@ -1498,9 +1507,11 @@ impl MainWindow {
             let mw = self.clone();
             let rid = room.id.clone();
             let next = !room.is_low_priority;
-            let pop = popover.clone();
+            let pop = popover.downgrade();
             arch_btn.connect_clicked(move |_| {
-                pop.popdown();
+                if let Some(pop) = pop.upgrade() {
+                    pop.popdown();
+                }
                 mw.toggle_room_tag(&rid, "m.lowpriority", next);
             });
         }
@@ -1516,9 +1527,11 @@ impl MainWindow {
         {
             let mw = self.clone();
             let rid = room.id.clone();
-            let pop = popover.clone();
+            let pop = popover.downgrade();
             unread_btn.connect_clicked(move |_| {
-                pop.popdown();
+                if let Some(pop) = pop.upgrade() {
+                    pop.popdown();
+                }
                 let (marked_read, targets, creds) = {
                     let mut data = mw.ctx.data.lock().unwrap();
                     let member_ids = data.member_room_ids_for_selection(&rid);
@@ -1593,9 +1606,11 @@ impl MainWindow {
         {
             let mw = self.clone();
             let rid = room.id.clone();
-            let pop = popover.clone();
+            let pop = popover.downgrade();
             incognito_btn.connect_clicked(move |_| {
-                pop.popdown();
+                if let Some(pop) = pop.upgrade() {
+                    pop.popdown();
+                }
                 {
                     let mut data = mw.ctx.data.lock().unwrap();
                     let member_ids = data.member_room_ids_for_selection(&rid);
@@ -2154,7 +2169,7 @@ impl MainWindow {
                     let fname_save = fname.clone();
                     let mime = msg.mime_type.clone();
                     let mime_save = mime.clone();
-                    let box_ref = media_box.clone();
+                    let box_weak = media_box.downgrade();
                     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Result<std::path::PathBuf, String>>();
                     self.ctx.runtime.spawn(async move {
                         let res = fetch_or_cached_media(ctx_dl, mxc, fname, mime).await;
@@ -2162,6 +2177,9 @@ impl MainWindow {
                     });
                     gtk4::glib::spawn_future_local(async move {
                         if let Some(res) = rx.recv().await {
+                            let Some(box_ref) = box_weak.upgrade() else {
+                                return;
+                            };
                             while let Some(c) = box_ref.first_child() {
                                 box_ref.remove(&c);
                             }
@@ -2251,18 +2269,17 @@ impl MainWindow {
                         let mxc = mxc_url.clone();
                         let fname = msg.filename.clone().or_else(|| Some(msg.body.clone()));
                         let mime = msg.mime_type.clone();
-                        let box_ref = media_box.clone();
-                        let btn_ref = play_btn.clone();
-                        play_btn.connect_clicked(move |_| {
-                            btn_ref.set_sensitive(false);
-                            btn_ref.set_label("Download…");
+                        let box_weak = media_box.downgrade();
+                        play_btn.connect_clicked(move |btn| {
+                            btn.set_sensitive(false);
+                            btn.set_label("Download…");
                             let ctx_dl = ctx_bg.clone();
                             let ctx_err = ctx_bg.clone();
                             let mxc_dl = mxc.clone();
                             let fname_dl = fname.clone();
                             let mime_dl = mime.clone();
-                            let box_ui = box_ref.clone();
-                            let btn_ui = btn_ref.clone();
+                            let box_ui_weak = box_weak.clone();
+                            let btn_ui_weak = btn.downgrade();
                             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Result<std::path::PathBuf, String>>();
                             ctx_bg.runtime.spawn(async move {
                                 let res = fetch_or_cached_media(ctx_dl, mxc_dl, fname_dl, mime_dl).await;
@@ -2272,6 +2289,9 @@ impl MainWindow {
                                 if let Some(res) = rx.recv().await {
                                     match res {
                                         Ok(path) => {
+                                            let Some(box_ui) = box_ui_weak.upgrade() else {
+                                                return;
+                                            };
                                             while let Some(c) = box_ui.first_child() {
                                                 box_ui.remove(&c);
                                             }
@@ -2288,8 +2308,10 @@ impl MainWindow {
                                             box_ui.append(&open_ext);
                                         }
                                         Err(err) => {
-                                            btn_ui.set_sensitive(true);
-                                            btn_ui.set_label("▶ Riproduci video");
+                                            if let Some(btn_ui) = btn_ui_weak.upgrade() {
+                                                btn_ui.set_sensitive(true);
+                                                btn_ui.set_label("▶ Riproduci video");
+                                            }
                                             ctx_err.emit(UiEvent::ErrorToast(format!("Errore video: {err}")));
                                         }
                                     }
@@ -2349,19 +2371,18 @@ impl MainWindow {
                         let mxc = mxc_url.clone();
                         let fname = msg.filename.clone().or_else(|| Some(msg.body.clone()));
                         let mime = msg.mime_type.clone();
-                        let box_ref = media_box.clone();
-                        let btn_ref = play_btn.clone();
+                        let box_weak = media_box.downgrade();
                         let active_slot = self.active_audio_player.clone();
-                        play_btn.connect_clicked(move |_| {
-                            btn_ref.set_sensitive(false);
-                            btn_ref.set_label("Download…");
+                        play_btn.connect_clicked(move |btn| {
+                            btn.set_sensitive(false);
+                            btn.set_label("Download…");
                             let ctx_dl = ctx_bg.clone();
                             let ctx_err = ctx_bg.clone();
                             let mxc_dl = mxc.clone();
                             let fname_dl = fname.clone();
                             let mime_dl = mime.clone();
-                            let box_ui = box_ref.clone();
-                            let btn_ui = btn_ref.clone();
+                            let box_ui_weak = box_weak.clone();
+                            let btn_ui_weak = btn.downgrade();
                             let active_slot_ui = active_slot.clone();
                             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Result<std::path::PathBuf, String>>();
                             ctx_bg.runtime.spawn(async move {
@@ -2372,6 +2393,9 @@ impl MainWindow {
                                 if let Some(res) = rx.recv().await {
                                     match res {
                                         Ok(path) => {
+                                            let Some(box_ui) = box_ui_weak.upgrade() else {
+                                                return;
+                                            };
                                             while let Some(c) = box_ui.first_child() {
                                                 box_ui.remove(&c);
                                             }
@@ -2405,8 +2429,10 @@ impl MainWindow {
                                             box_ui.append(&open_ext);
                                         }
                                         Err(err) => {
-                                            btn_ui.set_sensitive(true);
-                                            btn_ui.set_label("↻ Riprova audio");
+                                            if let Some(btn_ui) = btn_ui_weak.upgrade() {
+                                                btn_ui.set_sensitive(true);
+                                                btn_ui.set_label("↻ Riprova audio");
+                                            }
                                             ctx_err.emit(UiEvent::ErrorToast(format!("Errore audio: {err}")));
                                         }
                                     }
@@ -2667,9 +2693,11 @@ impl MainWindow {
             let click_right = gtk4::GestureClick::builder().button(3).build();
             let mw_ctx = self.clone();
             let msg_clone = msg.clone();
-            let bubble_ref = bubble.clone();
+            let bubble_weak = bubble.downgrade();
             click_right.connect_pressed(move |_, _, x, y| {
-                mw_ctx.show_message_context_popover(&bubble_ref, &msg_clone, x as i32, y as i32);
+                if let Some(bubble_ref) = bubble_weak.upgrade() {
+                    mw_ctx.show_message_context_popover(&bubble_ref, &msg_clone, x as i32, y as i32);
+                }
             });
             bubble.add_controller(click_right);
         }
@@ -2797,9 +2825,11 @@ impl MainWindow {
             let rid = msg.room_id.clone();
             let eid = event_id.clone();
             let em = emoji.to_string();
-            let pop = popover.clone();
+            let pop = popover.downgrade();
             btn.connect_clicked(move |_| {
-                pop.popdown();
+                if let Some(pop) = pop.upgrade() {
+                    pop.popdown();
+                }
                 let creds = mw.ctx.data.lock().unwrap().credentials.clone();
                 if let Some(creds) = creds {
                     let ctx = mw.ctx.clone();
@@ -2820,9 +2850,11 @@ impl MainWindow {
         {
             let mw = self.clone();
             let body = msg.body.clone();
-            let pop = popover.clone();
+            let pop = popover.downgrade();
             copy_btn.connect_clicked(move |_| {
-                pop.popdown();
+                if let Some(pop) = pop.upgrade() {
+                    pop.popdown();
+                }
                 if let Some(display) = gdk::Display::default() {
                     display.clipboard().set_text(&body);
                     mw.ctx.emit(UiEvent::InfoToast("Messaggio copiato negli appunti".into()));
@@ -2839,9 +2871,11 @@ impl MainWindow {
             let sender = msg.sender_name.clone();
             let preview = msg.body.clone();
             let msg_room_id = msg.room_id.clone();
-            let pop = popover.clone();
+            let pop = popover.downgrade();
             reply_btn.connect_clicked(move |_| {
-                pop.popdown();
+                if let Some(pop) = pop.upgrade() {
+                    pop.popdown();
+                }
                 if !msg_room_id.is_empty() {
                     mw.ctx.data.lock().unwrap().active_outgoing_room_id =
                         Some(msg_room_id.clone());
@@ -2865,9 +2899,11 @@ impl MainWindow {
             let eid = event_id.clone();
             let orig = msg.body.clone();
             let msg_room_id = msg.room_id.clone();
-            let pop = popover.clone();
+            let pop = popover.downgrade();
             edit_btn.connect_clicked(move |_| {
-                pop.popdown();
+                if let Some(pop) = pop.upgrade() {
+                    pop.popdown();
+                }
                 if !msg_room_id.is_empty() {
                     mw.ctx.data.lock().unwrap().active_outgoing_room_id =
                         Some(msg_room_id.clone());
@@ -2889,9 +2925,11 @@ impl MainWindow {
             let mw = self.clone();
             let rid = msg.room_id.clone();
             let eid = event_id;
-            let pop = popover.clone();
+            let pop = popover.downgrade();
             del_btn.connect_clicked(move |_| {
-                pop.popdown();
+                if let Some(pop) = pop.upgrade() {
+                    pop.popdown();
+                }
                 let creds = mw.ctx.data.lock().unwrap().credentials.clone();
                 if let Some(creds) = creds {
                     let ctx_bg = mw.ctx.clone();
@@ -3199,7 +3237,7 @@ impl MainWindow {
             let unmerge_btn = gtk4::Button::with_label("Dividi chat");
             unmerge_btn.add_css_class("destructive-action");
             let mw_ref = self.clone();
-            let dlg_ref = dialog.clone();
+            let dlg_weak = dialog.downgrade();
             let gid = grp.id.clone();
             let auto_key = grp.auto_merge_key.clone();
             unmerge_btn.connect_clicked(move |_| {
@@ -3232,7 +3270,9 @@ impl MainWindow {
                 }
                 mw_ref.render_room_list();
                 mw_ref.render_active_chat();
-                dlg_ref.close();
+                if let Some(dlg_ref) = dlg_weak.upgrade() {
+                    dlg_ref.close();
+                }
             });
             actions.append(&unmerge_btn);
         }
@@ -3245,7 +3285,7 @@ impl MainWindow {
         save_btn.add_css_class("suggested-action");
         {
             let mw_ref = self.clone();
-            let dlg_ref = dialog.clone();
+            let dlg_weak = dialog.downgrade();
             let sel_ref = selected_set.clone();
             let def_ref = selected_default.clone();
             let cands_ref = candidates_rc.clone();
@@ -3327,7 +3367,9 @@ impl MainWindow {
                     });
                 }
                 mw_ref.select_room(&merged_id);
-                dlg_ref.close();
+                if let Some(dlg_ref) = dlg_weak.upgrade() {
+                    dlg_ref.close();
+                }
             });
         }
         actions.append(&save_btn);
@@ -3765,7 +3807,7 @@ impl MainWindow {
             }
         });
 
-        let dlg_close = dlg.clone();
+        let dlg_close = dlg.downgrade();
         let ctx_dm = self.ctx.clone();
         entry.connect_activate(move |e| {
             let uid = e.text().trim().to_string();
@@ -3779,7 +3821,9 @@ impl MainWindow {
                             Err(err) => ctx_bg.emit(UiEvent::ErrorToast(err.to_string())),
                         }
                     });
-                    dlg_close.close();
+                    if let Some(dlg_ref) = dlg_close.upgrade() {
+                        dlg_ref.close();
+                    }
                 }
             }
         });
@@ -3808,8 +3852,7 @@ impl MainWindow {
                 .build();
             let ctx = self.ctx.clone();
             let uid = hit.user_id.clone();
-            let list_ref = list.clone();
-            row.connect_activated(move |_| {
+            row.connect_activated(move |activated_row| {
                 let creds = ctx.data.lock().unwrap().credentials.clone();
                 if let Some(creds) = creds {
                     let ctx_bg = ctx.clone();
@@ -3821,7 +3864,7 @@ impl MainWindow {
                         }
                     });
                 }
-                if let Some(root) = list_ref.root() {
+                if let Some(root) = activated_row.root() {
                     if let Ok(win) = root.downcast::<gtk4::Window>() {
                         win.close();
                     }

@@ -359,11 +359,10 @@ fn present_setup_wizard(
     content.append(&start_btn);
 
     {
-        let dialog_ref = dialog.clone();
+        let dialog_weak = dialog.downgrade();
         let progress_ref = progress.clone();
         let status_ref = status_label.clone();
-        let start_ref = start_btn.clone();
-        start_btn.connect_clicked(move |_| {
+        start_btn.connect_clicked(move |btn| {
             let access_mode = match access_row.selected() {
                 0 => AccessMode::Relay,
                 1 => AccessMode::Tailscale,
@@ -415,7 +414,7 @@ fn present_setup_wizard(
                 relay_url: "https://relay.getconfluo.it".into(),
             };
 
-            start_ref.set_sensitive(false);
+            btn.set_sensitive(false);
             progress_ref.set_visible(true);
             progress_ref.set_fraction(0.05);
             status_ref.set_text("Avvio provisioning backend…");
@@ -432,13 +431,13 @@ fn present_setup_wizard(
                 }
             });
 
-            let progress_ui = progress_ref.clone();
-            let status_ui = status_ref.clone();
-            let start_ui = start_ref.clone();
+            let progress_ui = progress_ref.downgrade();
+            let status_ui = status_ref.downgrade();
+            let start_ui = btn.downgrade();
             let hs_ui = homeserver_row.clone();
             let user_ui = username_row.clone();
             let pass_ui = password_row.clone();
-            let dlg_ui = dialog_ref.clone();
+            let dlg_ui = dialog_weak.clone();
             let ctx_save = ctx.clone();
 
             gtk4::glib::spawn_future_local(async move {
@@ -447,15 +446,23 @@ fn present_setup_wizard(
                     match item {
                         Ok(SetupEvent::Step { step, total, message, .. }) => {
                             let frac = (step as f64 / total.max(1) as f64).clamp(0.0, 1.0);
-                            progress_ui.set_fraction(frac);
-                            status_ui.set_text(&format!("[{step}/{total}] {message}"));
+                            if let Some(p) = progress_ui.upgrade() {
+                                p.set_fraction(frac);
+                            }
+                            if let Some(s) = status_ui.upgrade() {
+                                s.set_text(&format!("[{step}/{total}] {message}"));
+                            }
                         }
                         Ok(SetupEvent::Log { message }) => {
-                            status_ui.set_text(&message);
+                            if let Some(s) = status_ui.upgrade() {
+                                s.set_text(&message);
+                            }
                         }
                         Ok(SetupEvent::Ready { homeserver, username, admin_password, .. }) => {
                             completed = true;
-                            progress_ui.set_fraction(1.0);
+                            if let Some(p) = progress_ui.upgrade() {
+                                p.set_fraction(1.0);
+                            }
                             hs_ui.set_text(&homeserver);
                             user_ui.set_text(&username);
                             if !admin_password.is_empty() {
@@ -466,20 +473,30 @@ fn present_setup_wizard(
                                 data.settings.backend_ssh_host = ssh_dest_for_save.clone();
                                 let _ = data.settings.save();
                             }
-                            status_ui.set_text("Server pronto! Campi di accesso compilati.");
-                            dlg_ui.close();
+                            if let Some(s) = status_ui.upgrade() {
+                                s.set_text("Server pronto! Campi di accesso compilati.");
+                            }
+                            if let Some(dlg) = dlg_ui.upgrade() {
+                                dlg.close();
+                            }
                             break;
                         }
                         Ok(SetupEvent::Error { message }) | Err(message) => {
                             completed = true;
-                            status_ui.set_text(&format!("Errore: {message}"));
-                            start_ui.set_sensitive(true);
+                            if let Some(s) = status_ui.upgrade() {
+                                s.set_text(&format!("Errore: {message}"));
+                            }
+                            if let Some(b) = start_ui.upgrade() {
+                                b.set_sensitive(true);
+                            }
                             break;
                         }
                     }
                 }
                 if !completed {
-                    start_ui.set_sensitive(true);
+                    if let Some(b) = start_ui.upgrade() {
+                        b.set_sensitive(true);
+                    }
                 }
             });
         });
@@ -593,11 +610,10 @@ fn present_reset_password_dialog(
     content.append(&submit_btn);
 
     {
-        let dialog_ref = dialog.clone();
+        let dialog_weak = dialog.downgrade();
         let progress_ref = progress.clone();
         let status_ref = status_label.clone();
-        let submit_ref = submit_btn.clone();
-        submit_btn.connect_clicked(move |_| {
+        submit_btn.connect_clicked(move |btn| {
             let username = user_entry.text().trim().to_string();
             if username.is_empty() {
                 status_ref.set_text("Inserisci lo username dell'account.");
@@ -629,7 +645,7 @@ fn present_reset_password_dialog(
                 }
             };
 
-            submit_ref.set_sensitive(false);
+            btn.set_sensitive(false);
             progress_ref.set_visible(true);
             progress_ref.set_fraction(0.2);
             status_ref.set_text("Aggiornamento password sul server…");
@@ -647,13 +663,13 @@ fn present_reset_password_dialog(
                 }
             });
 
-            let progress_ui = progress_ref.clone();
-            let status_ui = status_ref.clone();
-            let submit_ui = submit_ref.clone();
+            let progress_ui = progress_ref.downgrade();
+            let status_ui = status_ref.downgrade();
+            let submit_ui = btn.downgrade();
             let hs_ui = homeserver_row.clone();
             let user_ui = username_row.clone();
             let pass_ui = password_row.clone();
-            let dlg_ui = dialog_ref.clone();
+            let dlg_ui = dialog_weak.clone();
 
             gtk4::glib::spawn_future_local(async move {
                 let mut completed = false;
@@ -661,15 +677,23 @@ fn present_reset_password_dialog(
                     match item {
                         Ok(SetupEvent::Step { step, total, message, .. }) => {
                             let frac = (step as f64 / total.max(1) as f64).clamp(0.0, 1.0);
-                            progress_ui.set_fraction(frac);
-                            status_ui.set_text(&format!("[{step}/{total}] {message}"));
+                            if let Some(p) = progress_ui.upgrade() {
+                                p.set_fraction(frac);
+                            }
+                            if let Some(s) = status_ui.upgrade() {
+                                s.set_text(&format!("[{step}/{total}] {message}"));
+                            }
                         }
                         Ok(SetupEvent::Log { message }) => {
-                            status_ui.set_text(&message);
+                            if let Some(s) = status_ui.upgrade() {
+                                s.set_text(&message);
+                            }
                         }
                         Ok(SetupEvent::Ready { homeserver, username, .. }) => {
                             completed = true;
-                            progress_ui.set_fraction(1.0);
+                            if let Some(p) = progress_ui.upgrade() {
+                                p.set_fraction(1.0);
+                            }
                             if !homeserver.is_empty() {
                                 hs_ui.set_text(&homeserver);
                             }
@@ -677,19 +701,27 @@ fn present_reset_password_dialog(
                                 user_ui.set_text(&username);
                             }
                             pass_ui.set_text(&new_pass_for_ui);
-                            dlg_ui.close();
+                            if let Some(dlg) = dlg_ui.upgrade() {
+                                dlg.close();
+                            }
                             break;
                         }
                         Ok(SetupEvent::Error { message }) | Err(message) => {
                             completed = true;
-                            status_ui.set_text(&format!("Errore: {message}"));
-                            submit_ui.set_sensitive(true);
+                            if let Some(s) = status_ui.upgrade() {
+                                s.set_text(&format!("Errore: {message}"));
+                            }
+                            if let Some(b) = submit_ui.upgrade() {
+                                b.set_sensitive(true);
+                            }
                             break;
                         }
                     }
                 }
                 if !completed {
-                    submit_ui.set_sensitive(true);
+                    if let Some(b) = submit_ui.upgrade() {
+                        b.set_sensitive(true);
+                    }
                 }
             });
         });
