@@ -88,6 +88,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
@@ -115,6 +116,7 @@ import it.farnararo.confluo.data.AttachmentDownloader
 import it.farnararo.confluo.data.AttachmentPolicy
 import it.farnararo.confluo.data.MentionCandidate
 import it.farnararo.confluo.data.MentionPolicy
+import it.farnararo.confluo.data.PhotoSendQuality
 import it.farnararo.confluo.model.BridgeNetwork
 import it.farnararo.confluo.model.ChatMessage
 import it.farnararo.confluo.model.ChatRoomSummary
@@ -125,6 +127,7 @@ import it.farnararo.confluo.model.ScheduledMessage
 import it.farnararo.confluo.model.SendStatus
 import it.farnararo.confluo.model.UnifiedContact
 import it.farnararo.confluo.ui.components.AvatarWithNetworkBadge
+import it.farnararo.confluo.ui.components.ImageSendPreviewDialog
 import it.farnararo.confluo.ui.components.MergeChatsDialog
 import it.farnararo.confluo.ui.components.NetworkLogo
 import it.farnararo.confluo.ui.components.NetworkPill
@@ -189,7 +192,8 @@ fun ChatScreen(
     reachedTimelineStart: Boolean = false,
     /** Returns false when the message was not queued; the callback receives the text of a later failure. */
     onSendMessage: (text: String, onFailed: (String) -> Unit) -> Boolean,
-    onSendImage: (Uri) -> Unit,
+    photoSendQuality: PhotoSendQuality,
+    onSendImage: (Uri, PhotoSendQuality) -> Unit,
     onSendFile: (Uri) -> Unit,
     onSendVoiceNote: (File, Long) -> Unit,
     onReplyTo: (ChatMessage?) -> Unit,
@@ -235,11 +239,24 @@ fun ChatScreen(
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var recordFile by remember { mutableStateOf<File?>(null) }
     var recordStartMs by remember { mutableStateOf(0L) }
+    var pendingImageUri by rememberSaveable { mutableStateOf<Uri?>(null) }
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent(),
     ) { uri: Uri? ->
-        if (uri != null) onSendImage(uri)
+        if (uri != null) pendingImageUri = uri
+    }
+
+    pendingImageUri?.let { imageUri ->
+        ImageSendPreviewDialog(
+            imageUri = imageUri,
+            initialQuality = photoSendQuality,
+            onSend = { quality ->
+                pendingImageUri = null
+                onSendImage(imageUri, quality)
+            },
+            onDismiss = { pendingImageUri = null },
+        )
     }
 
     val filePicker = rememberLauncherForActivityResult(

@@ -2982,7 +2982,13 @@ class MatrixClientManager(
             }.map { }
         }
 
-    suspend fun sendImageFile(timeline: Timeline, file: File, mimeType: String?) {
+    suspend fun sendImageFile(
+        timeline: Timeline,
+        file: File,
+        mimeType: String?,
+        width: Int? = null,
+        height: Int? = null,
+    ) {
         withContext(Dispatchers.IO) {
             val params = UploadParameters(
                 source = UploadSource.File(file.absolutePath),
@@ -2993,8 +2999,8 @@ class MatrixClientManager(
                 extraContentJson = null,
             )
             val imageInfo = ImageInfo(
-                height = null,
-                width = null,
+                height = height?.toULong(),
+                width = width?.toULong(),
                 mimetype = mimeType,
                 size = file.length().toULong(),
                 thumbnailInfo = null,

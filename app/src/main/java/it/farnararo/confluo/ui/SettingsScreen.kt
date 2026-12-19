@@ -53,11 +53,13 @@ import it.farnararo.confluo.BuildConfig
 import it.farnararo.confluo.data.AppLockSettings
 import it.farnararo.confluo.data.AppLockTimeout
 import it.farnararo.confluo.data.IncognitoSettings
+import it.farnararo.confluo.data.PhotoSendQuality
 import it.farnararo.confluo.data.PushSettings
 import it.farnararo.confluo.data.SttSettings
 import it.farnararo.confluo.data.ThemeMode
 import it.farnararo.confluo.model.AutoArchiveRule
 import it.farnararo.confluo.model.SyncStatus
+import it.farnararo.confluo.ui.components.PhotoSendQualityChips
 import it.farnararo.confluo.ui.theme.ConfluoBackground
 import it.farnararo.confluo.ui.theme.ConfluoError
 import it.farnararo.confluo.ui.theme.ConfluoOnPrimary
@@ -141,6 +143,8 @@ fun SettingsScreen(
     onSelectAutoArchiveRule: (AutoArchiveRule) -> Unit = {},
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     onSelectThemeMode: (ThemeMode) -> Unit = {},
+    photoSendQuality: PhotoSendQuality = PhotoSendQuality.HD,
+    onSelectPhotoSendQuality: (PhotoSendQuality) -> Unit = {},
     sttSettings: SttSettings = SttSettings(),
     onSaveSttSettings: (autoTranscribe: Boolean, baseUrl: String) -> Unit = { _, _ -> },
     onRecoverEncryption: (String, (Result<Unit>) -> Unit) -> Unit,
@@ -251,6 +255,24 @@ fun SettingsScreen(
                             )
                         }
                     }
+                }
+            }
+
+            Surface(
+                color = ConfluoSurfaceElevated,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text("Qualità invio foto", color = ConfluoTextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "SD riduce dati e tempi di invio, Originale invia la foto senza modifiche",
+                        color = ConfluoTextSecondary,
+                        fontSize = 12.sp,
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    PhotoSendQualityChips(selected = photoSendQuality, onSelect = onSelectPhotoSendQuality)
                 }
             }
 
